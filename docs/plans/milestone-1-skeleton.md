@@ -1,0 +1,551 @@
+# Milestone 1 plan: Skeleton
+
+- Status: Proposed (waiting for the author's approval)
+- Date: 2026-11-29
+- Spec: §14 row 1. Rules: `CLAUDE.md`. Decisions: `docs/decisions/`.
+
+**Goal.** A monorepo set up properly from the start: tooling, CI, the full database schema, and the first real features (projects, API keys, tenants, event types, endpoints) built to the patterns every later milestone will follow.
+
+**Done when.**
+1. CI is green on GitHub.
+2. On a fresh clone, `pnpm install && pnpm check && pnpm test` passes.
+3. This works by hand:
+   ```bash
+   pnpm dev                                  # Postgres in Docker + the server in watch mode
+   pnpm sendhook init                        # migrates, creates the "default" project, prints an API key once
+   curl -X POST localhost:8080/v1/tenants -H "authorization: Bearer $KEY" \
+        -H "content-type: application/json" -d '{"id":"cus_123","name":"Acme"}'
+   curl -X POST localhost:8080/v1/tenants/cus_123/endpoints -H "authorization: Bearer $KEY" \
+        -H "content-type: application/json" -d '{"url":"https://example.com/hooks","eventTypes":["invoice.paid"]}'
+   ```
+   The second call returns the endpoint and its `whsec_` secret, exactly once.
+
+---
+
+## Step 0 results (2026-11-29)
+
+Run in a throwaway two-package workspace (Node 26.13.1, pnpm 11.24, TS 7.0.2, Oxlint 1.95 + tsgolint 7.0, tsdown 0.23.7). **All four checks passed**, and the approved defaults D1–D10 stand.
+
+| Check | Result | What it changes in this plan |
+| --- | --- | --- |
+| (a) Node runs a workspace package's `.ts` source through pnpm's symlink | ✅ on Node 26 and 24. Node resolves the real path (`packages/…`), so the "type stripping doesn't run inside `node_modules`" limit doesn't apply. | Nothing. The §11 fallback isn't needed. |
+| (b) `tsc --noEmit` (TS 7) with `.ts` imports and the full strict config | ✅ A type error inside a dependency fails the dependent's typecheck. `enum` is rejected by `erasableSyntaxOnly`. | `isolatedDeclarations` also needs `declaration: true` (TS5069), and it still works under `noEmit`. Published packages' tsconfigs set both. |
+| (c) Oxlint type-aware with every planned rule | ✅ Every planned rule exists. Deliberate violations were all caught: `any`, `JSON.parse` leaking `any`, a floating promise, `!`, `process.env`, a non-exhaustive `switch`, a default export, a bare `fs` import, and `node:fs` in core. Disable comments with a `-- reason` work. | `node/no-process-env` exists, so the `check-env-access.ts` script is dropped. `typescript/no-unsafe-type-assertion` (in the `suspicious` category) flags every narrowing `as`, which enforces "no `as`" mechanically. Oxlint reads `.gitignore`, so `node_modules` needs to be listed there (it is). |
+| (d) tsdown inlines a source-only package and writes `.d.ts` | ✅ The JS and the declarations both inline the internal package's code and types. Nothing references `@sendhook/core` at runtime. | Internal packages are listed as **devDependencies** of published packages, since tsdown bundles devDependencies and externalizes `dependencies`. The output is `.mjs` / `.d.mts`. |
+
+**Versions checked on npm today.** They go into the catalog at step 1.
+- **pnpm: 11.29** (latest 11.x), **not 12**. pnpm 12 (the Rust rewrite) is now `latest`. But GitHub says Dependabot's dependency graph doesn't read pnpm 12's two-document lockfile yet, so security alerts would silently stop. pnpm 11 writes the single-document v9 lockfile (checked). Revisit when GitHub closes that gap.
+- **Vitest: 5.1** (5.0 shipped 2026-09), not 4. Vitest 5 no longer looks for configs in parent directories, so it always runs from the root config. It requires Node ≥ 22.12, which is fine.
+- **Same as planned:** TS 7.0.2, Fastify 5.12 (v6 still alpha), Zod 4.6, fastify-type-provider-zod 7.0, Drizzle ORM 0.45.4 / drizzle-kit 0.31 (1.0 still RC), Turborepo 2.11, Oxlint 1.95, tsdown 0.23.
+- **Newer majors than the plan assumed:** Testcontainers 12.2, Changesets CLI 3.1, undici 8.14, pino 10.4, fastify-plugin 6.0.
+
+**Environment.**
+- Node 26.13.1 was installed through nvm. The nvm default is pinned to 24.20.0, so other projects are unchanged, and the repo's `.nvmrc` selects 26.
+- Docker (OrbStack) isn't running. It's needed from step 4 on (Testcontainers).
+
+## Step 1 notes (2026-11-29)
+
+Where the build differs from §6, and why:
+- **pnpm settings, checked against the pnpm 11 docs:**
+  - added `catalogMode: strict`, so `pnpm add` refuses versions outside the catalog
+  - added `strictPeerDependencies: true`
+  - no empty `allowBuilds` map: whether an empty map is valid isn't documented, and unlisted builds are blocked anyway
+- **First trust-policy exception:** `trustPolicy: no-downgrade` blocked `undici-types@6.21.0`, which `@types/node@22` pins. It was published 2024-11-13 by the undici maintainer, and undici's release lines have mixed provenance. It's allowed through a single-version `trustPolicyExclude` entry with that reason written next to it. The policy itself stays on.
+- **`@types/node` is pinned to 22**, the floor for published packages, so using a Node 24+ API in library code fails typecheck. Apps that run only on Node 26 can opt into newer types later if they need them.
+- **Markdown is excluded from Prettier.** Prettier pads every table row to the widest cell, so a one-cell edit rewrote whole tables (177 changed lines in the spec). Code, JSON and YAML are still formatted.
+- **Extra Oxlint rules** found in the rule list: `require-await`, `no-unnecessary-condition`, `prefer-nullish-coalescing`, `no-deprecated`, `consistent-type-exports`, `no-import-type-side-effects`, `use-unknown-in-catch-callback-variable`, `import/no-duplicates` and `import/no-mutable-exports`. `pnpm lint` also reports unused disable comments, so escape hatches can't go stale.
+- **Turborepo typecheck uses the "transit" task pattern.** With source-only packages, a change in `core` must invalidate the cached typecheck of every package that uses it.
+- **Postgres image** is `postgres:18.7`. The volume is mounted at `/var/lib/postgresql`, because Postgres 18 images keep data in a per-major subdirectory.
+- **Changesets 3** has no non-interactive `init`. Its config was written from the package's own defaults (public access, base branch `main`, no auto-commit).
+- **`pnpm lint` exits 1 with "No files found" until step 2 adds code.** We deliberately don't pass `--no-error-on-unmatched-pattern`, so a broken ignore pattern can never make CI pass silently. A temporary probe file confirmed the config loads and the type-aware rules fire.
+- **Turborepo telemetry:** Turborepo sends anonymous telemetry unless it's disabled. CI sets `TURBO_TELEMETRY_DISABLED=1`. Locally it's the author's choice (`pnpm exec turbo telemetry disable`).
+
+---
+
+## 1. Decisions to confirm
+
+Each one has a recommendation; the plan assumes it. Anything that changes a spec or ADR is written up in the same step that implements it.
+
+| # | Decision | Recommendation | Why |
+| --- | --- | --- | --- |
+| D1 | GitHub repo visibility | **Public from the first push** | CodeQL, secret scanning, push protection and OpenSSF Scorecard are free on public repos. On a private repo CodeQL needs GitHub Advanced Security, so we'd drop it until launch. |
+| D2 | How library mode picks a project | Add `projects.slug` (unique). `sendhook init` and, later, `new Sendhook({ project: "default" })` use it. | The spec is silent here. Without a binding, library calls have no project. |
+| D3 | API key format | `shk_` + base62(32 random bytes) + 6-character base62 CRC32 checksum (GitHub-token style), instead of `sk_` | `sk_` clashes with Stripe keys. A distinctive prefix lets secret scanners find leaked keys, and the checksum rejects typos before a DB lookup. CRC32 comes from the standard library (`zlib.crc32`). |
+| D4 | How migrations ship | Embed the SQL in a generated TS module (`migrations.generated.ts`) instead of shipping `.sql` files | Operators' bundlers (esbuild, webpack, Vercel's file tracing) silently drop non-JS files. This needs an ADR that supersedes the shipping detail in ADR 0003. |
+| D5 | Migrate on server boot | On by default, under the advisory lock; `SENDHOOK_MIGRATE_ON_BOOT=false` to opt out | One less step for self-hosters. The lock makes concurrent boots safe. |
+| D6 | Deleting an endpoint | Hard delete that cascades to its deliveries and attempts | Simple and privacy-friendly. Alternative: soft delete to keep history. |
+| D7 | URL identifiers | Tenants by the operator's external ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`); everything else by our prefixed ID | Matches spec §3. The spec's `PATCH /v1/event-types` needs some identifier. |
+| D8 | Two new private packages | `packages/contracts` (Zod API schemas and error codes, shared by server, SDK and dashboard) and `packages/testing` (test harness) | The old CLAUDE.md said "schemas shared by API, SDK, dashboard" but no package held them. Test helpers shouldn't live in production packages. |
+| D9 | Extra dependencies to approve | `fastify-plugin` (official; needed so decorators like `request.operator` are visible outside their plugin), `knip` (dev; finds unused files, exports and dependencies) and `pino-pretty` (dev; readable local logs) | Each does one job well, has no install scripts, and is maintained. |
+| D10 | Git hooks | None. CI is the gate, and `pnpm check` before committing is a convention. | Hooks slow commits and are easy to bypass. CI can't be. |
+
+---
+
+## 2. Principles this plan applies
+
+- **Functional core, imperative shell.** `packages/core` is pure and does the business logic. Services orchestrate it. Apps wire everything up and do the I/O.
+- **One composition root per process.** `apps/server/src/main.ts` and `packages/cli/src/main.ts` build the dependency graph by calling factory functions. No module-level singletons, global pools or service locators. Tests build the same graph with test config.
+- **Parse at the edges, typed inside** (`CLAUDE.md` → Code conventions). Zod at the boundaries. Branded IDs inside, so a `TenantId` can't be passed where an `EndpointId` is expected.
+- **Scope by construction.** Tenant data is reachable only through `forProject()` / `forTenant()` objects built from an authenticated context.
+- **Schema-first HTTP.** Every route declares params, query, body and response schemas. Validation, TypeScript types and OpenAPI all come from those schemas.
+- **Nothing ahead of need.** No empty packages, stub roles or unused config vars. A package, env var or role appears with the first code that uses it.
+
+### Type-safety rules (no shortcuts)
+
+`any` is banned (`typescript/no-explicit-any`). Type-aware lint rules (`no-unsafe-assignment`, `-call`, `-member-access`, `-return`, `-argument`) stop `any` that comes *from libraries* from spreading. These are the usual sources of `any` and how each is handled:
+
+| Source | Pattern |
+| --- | --- |
+| `JSON.parse` | `parseJson(text): unknown` in core, then Zod |
+| `catch (err)` | `unknown` (strict mode), narrowed with `instanceof` or `isSendhookError(err)` |
+| Raw SQL results | Prefer Drizzle's typed queries. Raw `sql` results go through a Zod schema. `sql<T>` is allowed only for trivial scalars such as `SELECT 1`. |
+| `request.body`, `params`, `query` | Only inside routes typed by the Zod type provider (`FastifyPluginAsyncZod`) |
+| `process.env` | Only in `packages/config`, and only through the env schema |
+| Event emitter payloads | Typed listener signatures (e.g. `pool.on("error", (err: Error) => …)`) |
+| Branding IDs | The only `as` cast lives in `ids.ts` behind `parseId()` / `newId()`, with a comment proving it safe |
+| Literal config objects | `satisfies` instead of an annotation or a cast |
+| Unions | `switch` with an `assertNever` default |
+
+Where an `any` or a cast is truly unavoidable (a broken third-party type), it gets a disable comment with a reason and a link to the upstream issue. That's the only escape hatch, and review checks it.
+
+---
+
+## 3. Folder structure at the end of Milestone 1
+
+```
+sendhook/
+├─ .changeset/                 config.json, README.md
+├─ .github/
+│  ├─ workflows/ci.yml         format, lint, typecheck, unit, integration, build, db:check, knip
+│  ├─ workflows/codeql.yml     javascript-typescript; PRs + weekly
+│  ├─ workflows/zizmor.yml     audits workflow files
+│  ├─ dependabot.yml           npm, github-actions, docker; cooldown; explicit groups
+│  └─ pull_request_template.md the definition-of-done checklist
+├─ .vscode/                    extensions.json (oxc, prettier), settings.json (format on save)
+├─ apps/
+│  └─ server/
+│     ├─ package.json, tsconfig.json
+│     └─ src/
+│        ├─ main.ts            composition root: config → logger → pool → migrate → role → signals
+│        ├─ lifecycle.ts       crash-only handlers, graceful shutdown with a 15 s budget
+│        ├─ roles/api.ts       builds the app and listens
+│        ├─ http/
+│        │  ├─ build-app.ts    Fastify factory (no listen); used by main.ts and every HTTP test
+│        │  ├─ request-context.ts  typed `request.operator` (declaration merging)
+│        │  ├─ plugins/
+│        │  │  ├─ error-handler.ts     SendhookError / validation / Fastify errors → error envelope
+│        │  │  ├─ api-key-auth.ts      Bearer shk_… → request.operator
+│        │  │  ├─ openapi.ts           @fastify/swagger + swagger-ui at /docs
+│        │  │  └─ security-headers.ts  nosniff, no-store on secret responses
+│        │  └─ routes/
+│        │     ├─ health.routes.ts             /healthz, /readyz
+│        │     └─ v1/
+│        │        ├─ index.ts                  mounts /v1 with auth
+│        │        ├─ tenants.routes.ts         + tenants.routes.int.test.ts
+│        │        ├─ endpoints.routes.ts       + endpoints.routes.int.test.ts
+│        │        └─ event-types.routes.ts     + event-types.routes.int.test.ts
+│        └─ test/
+│           ├─ build-test-app.ts               wires the real app to a per-file test database
+│           ├─ openapi.int.test.ts             contract snapshot
+│           ├─ isolation.int.test.ts           cross-project access → 404 on every route
+│           └─ __snapshots__/openapi.json
+├─ packages/
+│  ├─ core/src/               pure; node:crypto allowed; no fs/net I/O, DB or env
+│  │  ├─ index.ts             explicit named exports (no `export *`)
+│  │  ├─ errors.ts            SendhookError + error-code registry (code → HTTP status)
+│  │  ├─ ids.ts               prefixes, branded Id<P>, newId(), parseId(); ULID inside
+│  │  ├─ encoding.ts          base62, Crockford base32, base64url helpers
+│  │  ├─ tokens.ts            API keys (generate, checksum, hash, display prefix); whsec_ secrets
+│  │  ├─ secret-box.ts        AES-256-GCM key ring, v1 ciphertext format, AAD
+│  │  ├─ validation.ts        endpoint URL rules, event-type names, tenant external IDs
+│  │  ├─ json.ts              parseJson(): unknown
+│  │  └─ assert-never.ts
+│  ├─ config/src/             the only place that reads env
+│  │  ├─ index.ts
+│  │  ├─ server-env.ts        Zod schema for server env vars → ServerConfig
+│  │  └─ encryption-keys.ts   parses SENDHOOK_ENCRYPTION_KEYS into a key ring
+│  ├─ contracts/src/          Zod schemas for the public REST API (shared with SDK + dashboard later)
+│  │  ├─ index.ts
+│  │  ├─ common.ts            id params, pagination, error envelope, ISO datetime codec
+│  │  ├─ tenants.ts, endpoints.ts, event-types.ts, health.ts
+│  ├─ db/
+│  │  ├─ drizzle.config.ts
+│  │  ├─ migrations/          drizzle-kit output: 0000_init.sql + meta/ (committed)
+│  │  ├─ scripts/embed-migrations.ts   writes src/migrations.generated.ts from migrations/*.sql
+│  │  └─ src/
+│  │     ├─ index.ts
+│  │     ├─ schema/           sendhook-schema.ts (pgSchema), one file per table, index.ts
+│  │     ├─ client.ts         createPool() / createDb(): timeouts, application_name, pool error listener
+│  │     ├─ migrate.ts        the runner (advisory lock, checksums, one transaction per file)
+│  │     ├─ migrations.generated.ts
+│  │     ├─ scope.ts          forProject(), forTenant()
+│  │     ├─ pagination.ts     keyset helpers (ULIDs sort by time → cursor = last id)
+│  │     └─ repositories/     projects, api-keys, tenants, event-types, endpoints
+│  ├─ testing/src/            private; integration-test harness
+│  │  ├─ global-setup.ts      one Postgres container per run; migrated template database
+│  │  ├─ database.ts          createTestDatabase(): CREATE DATABASE … TEMPLATE, dropped after the file
+│  │  ├─ factories.ts         createProject(), createApiKey(), createTenant(), createEndpoint() via services
+│  │  └─ wait-for.ts          waitFor(condition, timeoutMs); for M2+, defined now
+│  ├─ sendhook/src/           the library; in M1 only the service layer (the public facade lands in M2)
+│  │  ├─ index.ts
+│  │  └─ services/            create-services.ts, projects, api-keys, tenants, event-types, endpoints
+│  └─ cli/src/                @sendhook/cli, bin `sendhook`
+│     ├─ main.ts              node:util parseArgs dispatcher, exit codes
+│     └─ commands/migrate.ts, commands/init.ts
+├─ deploy/docker-compose.yml  postgres:18 (bound to 127.0.0.1, healthcheck, named volume)
+├─ docs/                      spec.md, decisions/, plans/
+├─ .editorconfig  .gitattributes  .gitignore  .nvmrc  .prettierrc.json  .prettierignore
+├─ .oxlintrc.json  .env.example  knip.json
+├─ LICENSE (MIT)  README.md (short; the full README lands in M6)
+├─ package.json  pnpm-workspace.yaml  turbo.json  tsconfig.base.json  tsconfig.json  vitest.config.ts
+```
+
+The worker, scheduler and mock receiver, plus `packages/queue`, `packages/sdk` and `apps/dashboard`, appear in the milestones that need them.
+
+### Package graph
+
+```
+core ◀── config
+  ▲  ◀── contracts
+  ▲  ◀── db ◀── testing
+  └──────── sendhook (services) ◀── apps/server, cli
+```
+
+- Each package imports others only through their entry point (`@sendhook/db`), never deep paths. The `exports` maps enforce this.
+- pnpm's strict `node_modules` layout makes importing an undeclared dependency fail.
+- `import/no-cycle` catches cycles.
+
+---
+
+## 4. Package design
+
+### 4.1 Internal packages are source-only ("just-in-time")
+- Internal packages (`core`, `config`, `contracts`, `db`, `testing`) have `"private": true` and `"exports": { ".": "./src/index.ts" }`. They have no build step and no `dist/`.
+- Everything that consumes them reads TypeScript directly: Vitest, tsdown, and Node 26 with type stripping in dev.
+- Published packages (`sendhook`, `@sendhook/cli`, and later `@sendhook/sdk`) are built by tsdown, which inlines the internal packages they import. Internal packages are listed as **devDependencies** of published packages: tsdown bundles devDependencies and externalizes `dependencies` (confirmed in step 0).
+- Typecheck: each package runs `tsc --noEmit` (TS 7) through Turborepo. There are no project references, as Turborepo's docs recommend for just-in-time packages. Because dependents check their dependencies' source too, an error anywhere fails typecheck.
+- Relative imports use `.ts` extensions (`allowImportingTsExtensions` + `noEmit`), because Node's type stripping needs them.
+- Recorded as ADR 0010.
+
+### 4.2 `packages/core`
+- **errors.ts**
+  - One `SendhookError` class (`code`, `status`, `message`, `details?`, `cause?`) plus a registry: `const errorCodes = { tenant_not_found: 404, … } as const satisfies Record<string, number>`.
+  - `ErrorCode` is the key union. A typed `code` already discriminates, so subclasses would only add surface. CLAUDE.md's "subclasses" wording is updated to match.
+- **ids.ts**
+  - `type Id<P extends IdPrefix> = string & { readonly __brand: P }`.
+  - `newId(prefix, now?, random?)` → `ep_01J…`: a 26-character ULID with a 48-bit millisecond timestamp and 80 random bits, in Crockford base32.
+  - `parseId(prefix, value)` → `Id<P>`, or `SendhookError("invalid_id")`.
+- **tokens.ts**
+  - API key: `shk_` + base62(32 bytes) + base62(CRC32) padded to 6 characters. `verifyApiKeyFormat()` checks the shape and checksum.
+  - `hashToken()` returns SHA-256 hex. `displayPrefix()` returns the first 12 characters.
+  - Endpoint secret: `whsec_` + base64(24 bytes).
+- **secret-box.ts**
+  - `encrypt(plaintext, aad, keyRing)` → `v1.<keyId>.<base64url(iv ‖ ct ‖ tag)>`, with a random 12-byte IV and AES-256-GCM.
+  - `decrypt()` picks the key by ID. An unknown key raises `encryption_key_not_found`; a failed authentication raises `decryption_failed`.
+- **validation.ts**
+  - Endpoint URL, checked syntactically in M1:
+    - `https:` only, unless private URLs are allowed
+    - no user or password in the URL
+    - no IP-literal host inside a blocked range
+    - at most 2,048 characters
+  - The DNS-time SSRF check arrives with the sender in M2.
+  - Event-type name: `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, at most 128 characters.
+  - Tenant external ID: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`.
+- **Randomness and time:** functions that depend on them accept `now` / `random` parameters with production defaults, so tests are deterministic without mocks. CLAUDE.md wording is clarified to say so.
+
+### 4.3 `packages/config`
+- `loadServerConfig(env: Readonly<Record<string, string | undefined>>)` returns a `ServerConfig`, or throws `config_invalid` listing *which* variables are wrong, never their values.
+- M1 variables (spec §10 gains the new ones):
+  - `DATABASE_URL`
+  - `SENDHOOK_ENCRYPTION_KEYS`
+  - `SENDHOOK_ROLE`: `api` | `all` (more values arrive with the worker and scheduler)
+  - `SENDHOOK_MIGRATE_ON_BOOT` (new)
+  - `HOST` (new; default `127.0.0.1`, and the Docker image will set `0.0.0.0`)
+  - `PORT`
+  - `SENDHOOK_MAX_PAYLOAD_BYTES`
+  - `SENDHOOK_ALLOW_PRIVATE_URLS` (rejected when `NODE_ENV=production`)
+  - `NODE_ENV`
+  - `LOG_LEVEL`
+- Booleans parse strictly: only `true` or `false`. `"yes"` and `"1"` are rejected, never coerced.
+- Encryption keys: key IDs match `^[a-z0-9-]{1,32}$`, each key decodes to exactly 32 bytes, and duplicate IDs are rejected.
+
+### 4.4 `packages/contracts`
+- Zod 4. Request bodies use `z.strictObject` (unknown fields → 400). Response objects use `z.object`, so any field that isn't listed is stripped as a second line of defence behind the explicit mappers.
+- **Shared pieces:** branded ID param schemas, `pagination` (`limit` 1–200, default 50, opaque `cursor`), the error envelope, `isoDateTime` (a Zod 4 codec: `Date` inside, ISO string on the wire; fastify-type-provider-zod v7 serializes through `.encode()`).
+- **Response shapes:** a single resource is a bare object. A list is `{ data: T[], nextCursor: string | null }`. JSON field names are camelCase.
+- **PATCH semantics:** a missing field means "unchanged" and `null` means "clear". This is enforced by `exactOptionalPropertyTypes`.
+- **Resource limits** are written into the schemas:
+  - tenant `metadata`: at most 50 keys, keys up to 40 characters, string values up to 500 characters
+  - endpoint `eventTypes`: at most 100 entries
+  - `description`: at most 500 characters
+
+### 4.5 `packages/db`
+- **Schema.**
+  - `export const sendhook = pgSchema("sendhook")`. Every table in spec §4, plus `projects.slug` (D2).
+  - Drizzle `casing: "snake_case"`: camelCase in TS, snake_case in SQL.
+  - Status columns are `text` with a `CHECK` constraint and a TS literal union (`text({ enum: [...] })`), not Postgres enums, which are hard to change.
+  - Timestamps are `timestamptz` (`mode: "date"`), defaulting to `now()`. The app sets `updated_at`.
+  - FKs follow D6: `ON DELETE CASCADE` along project → tenants → endpoints → deliveries → attempts, and messages → deliveries.
+  - `attempts` has `unique (delivery_id, attempt_no)`, a stronger guarantee than the spec's plain index.
+- **Index rule:** every FK column leads some index, so cascades and joins never scan. That adds `endpoints (tenant_id)`, `api_keys (project_id)` and `sessions (tenant_id)` to the spec's list. The unique `api_keys (key_hash)` serves authentication.
+- **Table settings:** `deliveries` gets `fillfactor = 80` and autovacuum settings, in the migration.
+- **Migrations.**
+  - `drizzle-kit generate --name <name>` writes the SQL. We review the generated SQL in the PR like any other code.
+  - `0000_init` uses `CREATE SCHEMA IF NOT EXISTS`, because the runner creates the schema first. Editing generated SQL is allowed only before 0.1.0.
+  - `scripts/embed-migrations.ts` turns `migrations/*.sql` into `src/migrations.generated.ts` (`[{ name, sql, checksum }]`), per D4.
+  - `pnpm db:check` regenerates that module, runs `drizzle-kit check`, and fails if `git diff` isn't empty.
+- **Runner (`migrate(pool)`):**
+  - Takes a dedicated client and `pg_advisory_lock(<constant>)`, then creates `sendhook` and `schema_migrations` if they're missing.
+  - For each embedded migration: if it's already applied, compare checksums (a mismatch raises `migration_checksum_mismatch`); otherwise apply it in its own transaction with `SET LOCAL lock_timeout = '10s'` and record it.
+  - Always unlocks and releases the client in `finally`. Logs each migration it applies.
+- **Client:**
+  - `createPool({ connectionString, applicationName, max })` sets `statement_timeout` (10 s), `idle_in_transaction_session_timeout` (30 s) and `connectionTimeoutMillis` (5 s).
+  - It attaches `pool.on("error")`. Without that listener, a dropped idle connection crashes the process.
+- **Scoped access:**
+  - `forProject(db, projectId)` exposes `tenants`, `eventTypes` and `apiKeys`.
+  - `forTenant(db, projectId, tenantId)` exposes `endpoints`. Every query filters on the scope.
+  - The only unscoped operations are the auth bootstrap (`apiKeys.findActiveByHash`) and project creation, both documented exceptions.
+- **Pagination:** keyset on `id DESC` (ULIDs sort by creation time). The cursor is base64url of the last ID, and a cursor that doesn't decode to the right prefix → 400.
+
+### 4.6 `packages/sendhook` (services)
+- `createServices({ db, keyRing, clock })` returns `{ projects, apiKeys, tenants, eventTypes, endpoints }`.
+- **What services own:**
+  - business rules: generating and encrypting secrets, `tenant_not_found` vs auto-create, slug uniqueness
+  - mapping DB unique violations (`23505`) to `SendhookError`s (`event_type_exists`, `project_slug_taken`)
+  - turning rows into resource objects, so the secret never appears outside `create()` and `revealSecret()`
+- Services take scopes, not raw IDs from requests.
+- The public `Sendhook` facade (spec §5) arrives in M2 with `send()`, so M1 doesn't freeze a half-finished library API. M1's exports are provisional, and the public surface is reviewed before 0.1.0.
+
+### 4.7 `apps/server`
+- **`main.ts`:**
+  1. `loadServerConfig(process.env)`
+  2. Create the pino logger.
+  3. `createPool`, then `migrate()` if enabled.
+  4. Start the role (`api`; `all` currently means `api`).
+  5. `lifecycle.ts` installs SIGTERM/SIGINT → graceful close (Fastify `close()`, then `pool.end()`; past 15 s, exit 1), and `uncaughtException`/`unhandledRejection` → log fatal and exit 1.
+- **`buildApp(deps)`** creates Fastify with:
+  - `loggerInstance`
+  - `genReqId` → `req_<ulid>`, returned in `x-request-id`. A client-supplied request ID is ignored, to prevent log injection.
+  - `bodyLimit` = max payload
+  - `requestTimeout` 30 s and `connectionTimeout`, against slowloris
+  - `return503OnClosing`, `forceCloseConnections: "idle"`
+  - default prototype-poisoning protection
+  - the Zod validator and serializer compilers
+
+  Plugins are registered explicitly: no autoload, so every route is greppable and typed.
+- **Plugin order:** `security-headers` → `error-handler` (+ not-found) → `openapi` → `health.routes` → the `/v1` scope (`api-key-auth` onRequest hook, then the tenants, endpoints and event-types routes).
+- **Error handler:**
+  - `SendhookError` → its status and the envelope
+  - Zod request validation (`hasZodFastifySchemaValidationErrors`) → 400 `validation_failed`, with `details.issues` (path + message, never the input value)
+  - Fastify body-too-large → 413 `payload_too_large`; bad JSON → 400 `invalid_json`; unsupported content type → 415
+  - Response serialization failure → 500 `internal_error`, logged as a bug
+  - Anything else → 500 `internal_error`, with a generic message and the full error logged
+- **Auth (`api-key-auth.ts`):**
+  1. Parse `Authorization: Bearer`.
+  2. Check format and checksum (a bad one → 401 with no DB call).
+  3. Hash it and run `findActiveByHash`.
+  4. Set `request.operator = { projectId, apiKeyId }`.
+  5. Update `last_used_at` only if it's older than 60 s (one conditional update).
+
+  401 responses carry `WWW-Authenticate: Bearer` and the code `unauthorized`.
+- **Logging:** redact `req.headers.authorization`, `req.headers.cookie`, `*.secret`, `*.apiKey`, `*.token` and `*.password`. Request serializers log the method, the route URL, the status and the request ID, never bodies. `pino-pretty` only in `pnpm dev`.
+- **Security headers:** `X-Content-Type-Options: nosniff` everywhere, and `Cache-Control: no-store` on endpoint create and reveal-secret. No CORS: the API is called server-to-server, and the dashboard will be same-origin.
+
+### 4.8 `packages/cli` (bin `sendhook`)
+- `sendhook migrate` runs migrations.
+- `sendhook init [--slug default] [--name "Default"]` migrates, creates the project if it's missing, and mints an API key.
+  - The key alone goes to **stdout**, so it can be scripted. Notes go to stderr.
+  - The key is shown once. Run it again and you get a new key for the existing project, not a duplicate project.
+- Built on `node:util` `parseArgs` in strict mode (unknown flags exit 2), with exit codes 0, 1 and 2.
+
+---
+
+## 5. HTTP routes in Milestone 1
+
+All `/v1/*` routes need `Authorization: Bearer shk_…`. The project always comes from the key.
+
+| Method | Path | Body / query | Success | Notable errors |
+| --- | --- | --- | --- | --- |
+| GET | `/healthz` | | 200 `{status:"ok"}` | |
+| GET | `/readyz` | | 200 (`SELECT 1` with a 1 s timeout) | 503 `service_unavailable` (DB down or shutting down) |
+| GET | `/docs`, `/docs/json` | | Swagger UI / OpenAPI 3.1 | |
+| POST | `/v1/tenants` | `{id, name?, metadata?}` | 201 created / 200 updated (upsert) | 400 |
+| GET | `/v1/tenants` | `?limit&cursor` | 200 list | 400 bad cursor |
+| GET / PATCH / DELETE | `/v1/tenants/:tenantId` | PATCH `{name?, metadata?}` | 200 / 200 / 204 | 404 `tenant_not_found` |
+| POST | `/v1/tenants/:tenantId/endpoints` | `{url, description?, eventTypes?}` | 201 endpoint + `secret` (once; `no-store`) | 400 `validation_failed`, 404 |
+| GET | `/v1/tenants/:tenantId/endpoints` | `?limit&cursor` | 200 list | 404 |
+| GET / PATCH / DELETE | `/v1/endpoints/:endpointId` | PATCH `{url?, description?, eventTypes?, status?: "active"\|"paused"}` | 200 / 200 / 204 | 404 `endpoint_not_found` |
+| POST | `/v1/endpoints/:endpointId/reveal-secret` | | 200 `{secret}` (`no-store`, audit log line) | 404 |
+| GET / POST | `/v1/event-types` | POST `{name, description?, examplePayload?}` | 200 list / 201 | 409 `event_type_exists` |
+| PATCH | `/v1/event-types/:name` | `{description?, examplePayload?, archived?}` | 200 | 404 `event_type_not_found` |
+
+Notes:
+- `disabled` is set by the system (410, auto-disable) and can't be set through PATCH. Setting `status: "active"` re-enables an endpoint.
+- In M1 the event-type catalog is descriptive and isn't enforced on endpoints. Enforcement would be a later, explicit decision.
+- `POST /v1/endpoints/:id/test`, replay and deliveries need the delivery engine (M2/M3).
+
+---
+
+## 6. Tooling configuration
+
+- **Root `package.json`:**
+  - `"private": true`
+  - `"packageManager": "pnpm@11.x"`, which pnpm uses to manage its own version. Don't rely on Corepack.
+  - `"engines": { "node": ">=26" }` for contributors. Published packages declare `>=22.12`.
+- **`pnpm-workspace.yaml`:**
+  - `packages: [apps/*, packages/*]`
+  - one `catalog` with every shared version (caret ranges; the lockfile pins exact versions)
+  - `minimumReleaseAge: 1440` (explicit, even though it's the default)
+  - `trustPolicy: no-downgrade`, which fails the install if a package's publisher trust drops, as it does after a stolen-token publish
+  - `blockExoticSubdeps: true`
+  - `strictDepBuilds: true`, plus an `allowBuilds` map that starts empty; every native build is a reviewed decision
+  - `engineStrict: true`
+- **`turbo.json`:**
+  - `typecheck`: no dependencies, because just-in-time packages need no prior builds; cached
+  - `build`: `dependsOn: ["^build"]`, outputs `dist/**`
+  - `dev`: persistent, not cached
+
+  Lint and tests run once at the root instead (Oxlint and Vitest are faster as one process).
+- **`tsconfig.base.json`** (TS 7):
+  - `target`/`lib` `es2024` (the Node 22.12 floor), `module`/`moduleResolution` `nodenext`
+  - strict, plus `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch` and `noPropertyAccessFromIndexSignature`
+  - `verbatimModuleSyntax`, `erasableSyntaxOnly`, `allowImportingTsExtensions`, `noEmit`
+  - `types: ["node"]`, `skipLibCheck`, `forceConsistentCasingInFileNames`
+  - Published packages add `declaration` + `isolatedDeclarations` (TS requires both), so tsdown writes `.d.ts` files without the TypeScript API.
+  - Unused variables are handled by lint, not `tsc`.
+- **`.oxlintrc.json`** (run as `oxlint --type-aware --deny-warnings`):
+  - plugins: typescript, unicorn, import, node, promise, vitest, oxc; categories `correctness` and `suspicious` as errors
+  - **No-`any` set:** `no-explicit-any`, the five `no-unsafe-*` rules, `no-non-null-assertion`, `ban-ts-comment` (`ts-expect-error` only with a description), `no-unnecessary-type-assertion`
+  - **Async set:** `no-floating-promises`, `no-misused-promises`, `await-thenable`, `only-throw-error`, `prefer-promise-reject-errors`
+  - **Correctness set:** `switch-exhaustiveness-check`, `restrict-template-expressions`, `consistent-type-imports`
+  - **Structure:** `import/no-cycle`, `import/no-default-export` (off for `*.config.ts`), `unicorn/prefer-node-protocol`, `eqeqeq`, `no-console` (off in the CLI)
+  - **Core purity:** in `packages/core`, `no-restricted-imports` bans `node:fs`, `node:http(s)`, `node:dns`, `node:child_process`, `pg`, `drizzle-orm`, `redis` and `undici`.
+  - **Env access:** `node/no-process-env` bans `process.env`, switched off only for `packages/config` and the two `main.ts` files.
+  - **Casts:** `typescript/no-unsafe-type-assertion` flags every narrowing `as`. The brand constructor in `ids.ts` is the one reasoned exception.
+  - Every rule above exists in Oxlint 1.95 (checked in step 0).
+- **Prettier:** defaults (no bikeshedding), plus `.prettierignore` for the lockfile, `migrations/meta`, generated files and changelogs.
+- **Vitest 5 (`vitest.config.ts` at the root; Vitest 5 doesn't look in parent directories, so it always runs from the root):** two `projects`.
+  - `unit`: `**/*.test.ts`, excluding `*.int.test.ts`
+  - `integration`: `**/*.int.test.ts`, with the global setup from `packages/testing`, `testTimeout` 30 s and `hookTimeout` 120 s
+  - Typed `inject("pg")` through `ProvidedContext` augmentation. `SENDHOOK_TEST_PG_IMAGE` selects the Postgres version for the CI matrix.
+- **knip** (`knip.json`): workspaces aware, and it treats `migrations.generated.ts` and the config files as entries.
+- **Changesets:** `access: public`, `baseBranch: main`, private packages not versioned.
+- **Files:**
+  - `.editorconfig`: LF, UTF-8, 2 spaces
+  - `.gitattributes`: `* text=auto eol=lf`
+  - `.nvmrc`: `26`
+  - `.gitignore`: `node_modules`, `dist`, `.turbo`, `coverage`, `.env`, `*.log`
+
+---
+
+## 7. Dev environment
+
+- `deploy/docker-compose.yml`: `postgres:18` with a pinned minor tag (Dependabot's docker ecosystem keeps it current), `127.0.0.1:5432` only (never exposed on all interfaces), a `pg_isready` healthcheck and a named volume.
+- `.env.example`: placeholder values only, plus a one-line command to generate a dev encryption key (`node -e …`). `.env` is gitignored, and Node loads it with `--env-file-if-exists` (no dotenv).
+- `pnpm dev` runs `docker compose … up -d --wait`, then `turbo run dev`. The server dev script is `node --watch --env-file-if-exists=../../.env src/main.ts | pino-pretty`.
+- `pnpm sendhook <cmd>` runs the CLI from source.
+
+---
+
+## 8. CI and repository settings
+
+- **`ci.yml`:**
+  - Runs on `pull_request`, `push: main` and `merge_group`. `permissions: {}` at the top and `contents: read` per job. `concurrency` cancels superseded runs. Every job has `timeout-minutes`.
+  - Every action is pinned to a full commit SHA (resolved at implementation time), and `actions/checkout` uses `persist-credentials: false`.
+  - Setup: `pnpm/action-setup`, then `actions/setup-node` with `node-version-file: .nvmrc` and the pnpm cache, then `pnpm install --frozen-lockfile`.
+  - **`check` job:** `format:check`, `lint`, `typecheck`, `test:unit`, `db:check`, `knip`, `build`.
+  - **`integration` job:** `test:integration` (Docker is available on `ubuntu-latest`).
+  - **`matrix` job** (push to `main` and a weekly schedule): integration tests across Postgres 15 to 19 and Node 22, 24 and 26.
+- **`codeql.yml`:** `javascript-typescript`, on PRs and weekly. `security-events: write` only in that job.
+- **`zizmor.yml`:** audits `.github/workflows` on every change to them.
+- **`dependabot.yml`:**
+  - ecosystems: npm, github-actions, docker
+  - weekly, with `cooldown.default-days: 3`, which covers pnpm's 1-day release-age gate
+  - explicit groups (`@fastify/*`, `drizzle-*`, `vitest*`, `@types/*`) and **no catch-all `"*"` group**, which has been reported to bypass the cooldown
+- **PR template:** the definition-of-done checklist from CLAUDE.md.
+- **Manual GitHub settings (the author does these; listed in the final step):**
+  - **Ruleset on `main`:** require PRs, the `check`, `integration` and `codeql` status checks and linear history; block force pushes and deletion.
+  - **Security:** enable secret scanning with push protection, Dependabot alerts and security updates, and private vulnerability reporting.
+  - **Actions:** read-only default workflow permissions, and the "require actions pinned to SHAs" policy.
+
+---
+
+## 9. Tests in Milestone 1
+
+These are behaviour tests only, following `CLAUDE.md` → Testing. There are about 15 test files in total, not a test per function.
+
+**Unit (`packages/core`, table-driven or fast-check):**
+1. `ids`: format, prefix check, and time-sortability (property test).
+2. `tokens`: API key format and checksum. Any single-character change fails the check (property test).
+3. `secret-box`: round trip; any flipped byte fails; the wrong AAD fails; a rotated key ring still decrypts old values (property test).
+4. `validation`: one table covering URL rules, event-type names and external IDs.
+
+**Unit (`packages/config`):**
+
+5. One table: valid env; each required variable missing → an error that names it; `ALLOW_PRIVATE_URLS` with production → rejected; bad key ring → rejected; error messages never contain the values.
+
+**Integration (real Postgres through Testcontainers; HTTP through `app.inject`):**
+
+6. Migration runner: a fresh apply; 5 concurrent `migrate()` calls → each migration applied once; a changed checksum → refuses to run.
+7. Auth: one table of missing, malformed, bad-checksum, unknown and revoked keys → 401, and a valid key → 200.
+8. Tenants: upsert creates and then updates (201, then 200); list paginates with a cursor; patch; delete cascades to endpoints.
+9. Endpoints:
+   - create returns the secret once, and GET never does
+   - the stored column isn't plaintext and decrypts with the key ring
+   - patch and delete work; reveal-secret works
+   - one table of validation failures (unknown field, non-https URL, private IP literal, too many event types) → 400 `validation_failed`
+10. Event types: create, duplicate → 409, patch, archive, list.
+11. **Isolation (a guarantee test):** a key from project A gets 404 on every route that names project B's tenant, endpoint or event type. It is one table that walks the route list, so new routes are covered automatically.
+12. Errors: unknown route → 404 envelope; oversized body → 413; bad JSON → 400; the envelope shape holds.
+13. Health: `/healthz` 200; `/readyz` 200, and 503 after the pool is closed.
+14. CLI `init`: prints a key that authenticates against the API; running it again doesn't duplicate the project.
+15. **Contract:** the OpenAPI document matches `__snapshots__/openapi.json`.
+
+---
+
+## 10. Implementation steps
+
+Each step is one reviewable commit with a Conventional Commit message. It's verified before the next step starts, and it updates the docs it affects. I'll ask before the first commit (`git init` is part of step 1).
+
+| # | Step | Verify | Commit |
+| --- | --- | --- | --- |
+| 0 | ✅ **Done 2026-11-29; see "Step 0 results".** **Spike (gate):** confirm on Node 26 + TS 7 that (a) Node's type stripping runs an app that imports a workspace package's `.ts` source through pnpm's symlink, (b) `tsc --noEmit` accepts `.ts` import extensions, (c) Oxlint type-aware works with this tsconfig and every planned rule exists, and (d) tsdown inlines a source-only package and writes `.d.ts` via isolated declarations. If any of these fails, apply the fallback in §11 before continuing. | A throwaway two-package repo in the scratchpad | none |
+| 1 | **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
+| 2 | **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
+| 3 | **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
+| 4 | **db + testing:** schema, first migration, embed script, runner, client, scopes, repositories, pagination; Testcontainers harness + test 6 | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
+| 5 | **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
+| 6 | **services** in `packages/sendhook` | covered by steps 7–8 | `feat(sendhook): management services` |
+| 7 | **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
+| 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
+| 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
+| 10 | **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
+| 11 | **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |
+
+Steps 2–3 and step 9 don't depend on each other, but they're small and should be reviewed in order, so they run in this session one after another.
+
+---
+
+## 11. Risks and fallbacks
+
+| Risk | Fallback (no new dependencies) |
+| --- | --- |
+| ~~Node refuses to strip types for a workspace package reached through `node_modules`~~ | Ruled out in step 0. Kept for the record: run the dev server from a `tsdown --watch` bundle of `apps/server`. |
+| A tool needs the TypeScript compiler API, which TS 7.0 lacks | Install TS 6 under an npm alias for that one tool only, until TS 7.1 |
+| A planned Oxlint rule doesn't exist | Report it. Use the closest available rule, or a small check script for structural rules (env access, core imports). |
+| `fastify-type-provider-zod` v7 lags a Fastify or Zod release | Pin versions in the catalog. Its surface is small and covered by the route tests. |
+| drizzle-kit output differs from expectations (schema creation, casing) | We review the generated SQL. Pre-0.1.0 edits are allowed and recorded in the PR. |
+| pnpm 11's strict builds or trust policy block a dependency | Decide case by case in `allowBuilds` / `trustPolicyExclude`, with a comment saying why. Never turn the policy off globally. |
+
+---
+
+## 12. Out of scope for Milestone 1
+
+These are deliberately not built here:
+- **M2 and later:** ingest and `send()`, the queue, the worker, signing, the mock receiver, the DNS-time SSRF check, the public `Sendhook` facade, `/v1/endpoints/:id/test`.
+- **M3:** replay, retries.
+- **M4:** the admin login and dashboard.
+- **M5:** the portal, rate limits.
+- **M6:** `/metrics`, the Docker image, the release workflow.
+- **M7:** Redis.
+- **Not yet scheduled:** `@sendhook/sdk`.
