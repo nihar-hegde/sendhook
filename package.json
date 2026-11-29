@@ -16,6 +16,9 @@
     "typecheck": "tsc --noEmit -p . && turbo run typecheck",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "db:generate": "pnpm --filter @sendhook/db run generate",
+    "db:check": "pnpm --filter @sendhook/db run migrations:check",
     "build": "turbo run build",
     "changeset": "changeset"
   },

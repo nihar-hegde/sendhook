@@ -90,6 +90,40 @@ Where the build differs from §6, and why:
   - **CLAUDE.md:** unit tests cover env parsing as well as core.
   - **`.env.example`:** the M1 variables, with a key-generation command.
 
+## Step 4 notes (2026-11-29)
+
+- **Scope change: repositories, scoped access (`forProject` / `forTenant`) and pagination move to step 6.** They land next to the services that use them and are tested through the API in step 7, instead of sitting in `db` untested for three commits. Step 4 is the schema, migrations, runner, pool and test harness.
+- **Schema (`packages/db/src/schema/`):** one file per table, all in `pgSchema("sendhook")`, with `casing: "snake_case"` and branded ID types on every ID column.
+  - Status columns are `text` + CHECK, built from new domain constants in `core/src/domain.ts` (`endpointStatuses`, `deliveryStatuses`, `sessionKinds`, `portalScopes`). The `JsonValue` type also landed in core.
+  - `sqlValueList()` inlines those constants with `sql.raw`, but only after checking them against `^[a-z-]+$`.
+- **Beyond the plan: tenant isolation enforced by the database.**
+  - `endpoints` gains `project_id`.
+  - Composite foreign keys tie `endpoints`, `messages` and `sessions` to `tenants (project_id, id)`, and `deliveries` to `messages (tenant_id, id)` and `endpoints (tenant_id, id)`.
+  - The database now rejects a delivery that pairs one tenant's message with another tenant's endpoint, whatever the code does.
+  - The same unique keys double as the "newest first" list indexes (ULIDs), so the spec's `created_at` indexes aren't needed.
+- **Migrations:**
+  - `0000_init` is generated. Its one edit is `CREATE SCHEMA IF NOT EXISTS`, made because the runner creates the schema first.
+  - `0001_deliveries_storage` is hand-written (`drizzle-kit generate --custom`): `fillfactor = 80` and 2% autovacuum thresholds on `deliveries`.
+  - The embedded module is produced by `scripts/embed-migrations.ts`, which validates the journal with Zod. `--check` mode is used by `pnpm db:check`.
+- **Runner details found while building it:**
+  - The schema bootstrap happens only *after* taking the advisory lock, because concurrent `CREATE … IF NOT EXISTS` can fail.
+  - Its session turns off `statement_timeout`, since waiting for another pod's lock must not time out, and resets it before returning the connection to the pool. A test proves the reset.
+  - On any error the connection is destroyed rather than returned to the pool.
+  - Migrations the database has but the code doesn't are reported as `unknown`, not treated as errors (rolling deploys).
+  - The lock key in the comment I'd first typed by hand didn't match the hash the comment describes. It's now computed: `1352927923874893453`.
+- **Test harness (`packages/testing`):** one Postgres 18.7 container per run (durability off for speed), and one database per test file.
+  - Templates are built once, under an advisory lock, then cloned with `CREATE DATABASE … TEMPLATE`.
+  - The harness takes a `prepare` callback instead of importing `@sendhook/db`, so db's own tests can use it without a package cycle.
+  - The Vitest augmentation is loaded through a typed import of `PostgresServer`. A bare side-effect import was flagged by `import/no-unassigned-import`.
+- **Install scripts reviewed:** `cpu-features`, `ssh2`, `esbuild` and `protobufjs` are all denied in `allowBuilds`, each with a reason. drizzle-kit and Testcontainers work without them.
+- **Tests:** 2 files, 10 integration tests, about 20 s with the container start.
+  - Four injected runner bugs (no advisory lock, no timeout reset, no per-migration transaction, no checksum check) are all caught now.
+  - "No transaction" first *survived*: Postgres already runs a multi-statement query string as one implicit transaction, so the "half-finished migration" test couldn't tell the difference. A new test, where the SQL succeeds but its record can't be written, catches it, and that's the property `BEGIN` really provides.
+- **Docs updated in this step:**
+  - **Spec §4:** projects slug, the `shk_` key format, the composite keys and cascade rule, the index list, the runner behaviour, embedded migrations.
+  - **Spec §13 and CLAUDE.md:** the `packages/testing` layout and dependency rule, commands, and the test-infra env exception.
+  - **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations; 0003's status notes the superseded part) and 0012 (API key format), written now because the decisions are already in effect.
+
 ---
 
 ## 1. Decisions to confirm
@@ -543,9 +577,9 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 1 | **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
 | 2 | ✅ **Done; see "Step 2 notes".** **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
 | 3 | ✅ **Done; see "Step 3 notes".** **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
-| 4 | **db + testing:** schema, first migration, embed script, runner, client, scopes, repositories, pagination; Testcontainers harness + test 6 | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
+| 4 | ✅ **Done; see "Step 4 notes".** **db + testing:** schema, first migration, embed script, runner, client; Testcontainers harness + test 6 (scopes, repositories and pagination moved to step 6) | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
 | 5 | **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
-| 6 | **services** in `packages/sendhook` | covered by steps 7–8 | `feat(sendhook): management services` |
+| 6 | **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
 | 7 | **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |

@@ -1,6 +1,20 @@
 // Public surface of @sendhook/core. Every export is listed by name (no `export *`), so
 // adding to the surface is always a deliberate, reviewable change.
 
+export {
+  deliveryStatuses,
+  endpointStatuses,
+  portalScopes,
+  sessionKinds,
+} from "./domain.ts";
+export type {
+  DeliveryStatus,
+  EndpointStatus,
+  JsonValue,
+  PortalScope,
+  SessionKind,
+} from "./domain.ts";
+
 export { errorCodes, isSendhookError, SendhookError } from "./errors.ts";
 export type { ErrorCode, SendhookErrorOptions } from "./errors.ts";
 

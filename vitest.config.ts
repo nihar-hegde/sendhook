@@ -12,6 +12,21 @@ export default defineConfig({
           exclude: ["**/*.int.test.ts", "**/node_modules/**"],
         },
       },
+      {
+        // Real Postgres in Docker (CLAUDE.md → Testing). One container per run, one
+        // database per test file, so files run in parallel without sharing state.
+        test: {
+          name: "integration",
+          include: [
+            "packages/*/src/**/*.int.test.ts",
+            "apps/*/src/**/*.int.test.ts",
+          ],
+          exclude: ["**/node_modules/**"],
+          globalSetup: ["packages/testing/src/global-setup.ts"],
+          testTimeout: 30_000,
+          hookTimeout: 120_000,
+        },
+      },
     ],
   },
 });

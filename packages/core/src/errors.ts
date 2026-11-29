@@ -16,6 +16,8 @@ export const errorCodes = {
   encryption_keys_invalid: 500,
   encryption_key_not_found: 500,
   decryption_failed: 500,
+  migration_checksum_mismatch: 500,
+  migration_failed: 500,
 } as const satisfies Record<string, number>;
 
 export type ErrorCode = keyof typeof errorCodes;

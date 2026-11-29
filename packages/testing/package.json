@@ -1,0 +1,27 @@
+{
+  "name": "@sendhook/testing",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Integration-test harness: one Postgres container per run and a fresh database per test file. Knows nothing about Sendhook's schema.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./global-setup": "./src/global-setup.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@testcontainers/postgresql": "catalog:",
+    "pg": "catalog:",
+    "testcontainers": "catalog:",
+    "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "typescript": "catalog:"
+  }
+}

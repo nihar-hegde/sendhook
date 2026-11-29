@@ -52,20 +52,22 @@ Milestone 1 creates these scripts. Keep this list in sync with the root `package
 ```bash
 pnpm install            # frozen lockfile in CI; pnpm's release-age gate stays on
 pnpm dev                # Compose (Postgres) + server (role=all) + dashboard + mock receiver, in watch mode
-pnpm check              # lint + typecheck + unit tests; run before every commit
+pnpm check              # format check + lint + typecheck + unit tests; run before every commit
 pnpm test               # unit + integration (needs Docker)
 pnpm test:unit
-pnpm test:integration
+pnpm test:integration   # real Postgres via Testcontainers; Docker must be running
 pnpm lint               # oxlint --type-aware
-pnpm format             # prettier --write
-pnpm typecheck          # tsc -b
+pnpm format             # prettier --write (code, JSON, YAML; not Markdown)
+pnpm format:check
+pnpm typecheck          # tsc --noEmit for root configs, then every package via Turborepo
 pnpm build              # turbo run build
-pnpm db:generate        # drizzle-kit: write a SQL migration from schema changes
-pnpm db:migrate         # apply migrations to DATABASE_URL
+pnpm db:generate        # drizzle-kit: SQL migration from schema changes, then embed it
+pnpm db:check           # fails if the embedded migrations are out of date
+pnpm db:migrate         # apply migrations to DATABASE_URL (arrives with the CLI)
 pnpm changeset          # describe a change to a published package
 ```
 
-To run one test file: `pnpm --filter <package> exec vitest run <path>`.
+To run one test file: `pnpm vitest run <path>` from the root. Vitest 5 only reads the root config.
 
 ## Repo layout (details: spec §13)
 
@@ -80,9 +82,10 @@ packages/db          Drizzle schema, SQL migrations, migration runner, tenant-sc
 packages/queue       Queue interface, PostgresQueue, RedisStreamsQueue
 packages/sdk         @sendhook/sdk: REST client + verify()
 packages/cli         @sendhook/cli: init, migrate, worker
+packages/testing     test harness: one Postgres container per run, one database per test file
 ```
 
-- Dependency direction: `core` ← `config`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`.
+- Dependency direction: `core` ← `config`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
 - `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
@@ -97,7 +100,7 @@ packages/cli         @sendhook/cli: init, migrate, worker
 
 **Boundaries and data**
 - Parse, don't validate: use Zod at every trust boundary (HTTP input, env and library options, queue messages, anything read from a receiver). Inside the boundary, pass typed values and don't re-check.
-- Read env vars only in `packages/config`. Everything else receives typed config.
+- Read env vars only in `packages/config`. Everything else receives typed config. The one exception is test infrastructure (`packages/testing/src/global-setup.ts` reads `SENDHOOK_TEST_PG_IMAGE`). The lint config lists every allowed file.
 - SQL: use Drizzle's query builder or its parameterized `sql` template. Never build SQL by string concatenation. `sql.raw` is only for compile-time constants.
 - Keep transactions short and pass `tx` explicitly. No network calls inside a transaction.
 - SQL uses the database's `now()` for leases and scheduling, so workers on different hosts agree. Application code that needs the time passes it into `core` explicitly.

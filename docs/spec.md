@@ -62,37 +62,50 @@ Every table lives in the Postgres schema **`sendhook`**, never `public`, so libr
 
 All timestamps are `timestamptz`, stored as UTC. IDs are prefixed ULIDs stored as `text`: `prj_`, `key_`, `ten_`, `evt_` (event type), `ep_`, `msg_`, `del_`, `att_`, `ses_`. They are generated in `packages/core` from `crypto.randomBytes`.
 
+The schema is defined in `packages/db/src/schema/`, one file per table. Status columns are `text` with a CHECK constraint built from the domain constants in `packages/core/src/domain.ts`, not Postgres enums, which are hard to change. ID columns are typed with the branded ID types, so a query can't mix up a tenant ID and an endpoint ID.
+
 | Table | Columns | Constraints / notes |
 | --- | --- | --- |
-| `projects` | id, name, portal_branding jsonb, portal_allowed_origins text[], created_at | |
-| `api_keys` | id, project_id, key_hash, prefix, name, last_used_at, created_at, revoked_at | Key format `sk_<32 random bytes, base62>`; store SHA-256 only; unique (key_hash); show the key once |
-| `tenants` | id, project_id, external_id, name, metadata jsonb, created_at, updated_at | unique (project_id, external_id) |
+| `projects` | id, slug, name, portal_branding jsonb, portal_allowed_origins text[], created_at | unique (slug); slug matches `^[a-z0-9][a-z0-9-]{0,62}$`. Library mode and `sendhook init` address a project by slug (`default`). |
+| `api_keys` | id, project_id, key_hash, prefix, name, last_used_at, created_at, revoked_at | Key format `shk_` + base62(32 random bytes) + 6-char base62 CRC32 (ADR 0012); store SHA-256 only; unique (key_hash); show the key once |
+| `tenants` | id, project_id, external_id, name, metadata jsonb, created_at, updated_at | unique (project_id, external_id); unique (project_id, id) is the target of the tenant-pinning foreign keys below |
 | `event_types` | id, project_id, name, description, example_payload jsonb, created_at, archived_at | unique (project_id, name); name like `invoice.paid` (lowercase, dotted) |
-| `endpoints` | id, tenant_id, url, description, event_types text[], secret_encrypted, status, rate_limit_per_sec, disabled_reason, circuit_open_until, created_at, updated_at | status: `active` / `paused` / `disabled`; `https` required unless private URLs are allowed |
-| `messages` | id, project_id, tenant_id, event_type, payload jsonb, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null |
-| `deliveries` | id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id) |
-| `attempts` | id, delivery_id, attempt_no, started_at, duration_ms, request_headers jsonb, response_status, response_headers jsonb, response_body, error_code, error_message | response_body truncated to 4 KB; request_headers never include the signature secret |
-| `sessions` | id, kind, project_id, tenant_id, scope, token_hash, expires_at, created_at, revoked_at | kind: `admin` / `portal`; project_id and tenant_id are null for admin; unique (token_hash) |
-| `schema_migrations` | name, checksum, applied_at | Written by the migration runner only |
+| `endpoints` | id, project_id, tenant_id, url, description, event_types text[], secret_encrypted, status, rate_limit_per_sec, disabled_reason, circuit_open_until, created_at, updated_at | status: `active` / `paused` / `disabled`; `https` required unless private URLs are allowed; rate_limit_per_sec > 0 when set |
+| `messages` | id, project_id, tenant_id, event_type, payload jsonb, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null (partial index) |
+| `deliveries` | id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id); attempt_count ≥ 0 |
+| `attempts` | id, delivery_id, attempt_no, started_at, duration_ms, request_headers jsonb, response_status, response_headers jsonb, response_body, error_code, error_message | unique (delivery_id, attempt_no); attempt_no ≥ 1; response_body at most 4096 bytes (CHECK as a backstop to the app's truncation); request_headers never include the signature secret |
+| `sessions` | id, kind, project_id, tenant_id, scope, token_hash, expires_at, created_at, revoked_at | kind: `admin` / `portal`; a CHECK requires admin rows to have no project, tenant or scope and portal rows to have all three; unique (token_hash) |
+| `schema_migrations` | name, checksum, applied_at | Created and written by the migration runner only, not part of the Drizzle schema |
 
-Indexes:
+**Tenant isolation in the database (guarantee 3).** Child rows carry their tenant and use composite foreign keys, so the database itself refuses mismatched rows, even if application code has a bug:
+- `endpoints`, `messages` and portal `sessions` reference `tenants (project_id, id)`: their project must be their tenant's project.
+- `deliveries` reference `messages (tenant_id, id)` and `endpoints (tenant_id, id)`: a delivery can't pair one tenant's message with another tenant's endpoint.
+- Every foreign key cascades on delete. Deleting a project or tenant removes everything under it, including delivery history, and deleting an endpoint removes its deliveries and attempts.
+
+Indexes. Every foreign key column leads some index, so cascades and joins never scan a whole table. Because IDs are ULIDs, `(tenant_id, id)` also serves "newest first" lists, so no `created_at` index is needed.
 - `deliveries (next_attempt_at) WHERE status = 'pending'`: the queue scan
-- `deliveries (endpoint_id, status)` and `deliveries (tenant_id, created_at DESC)`
-- `messages (tenant_id, created_at DESC)`
-- `attempts (delivery_id, attempt_no)`
+- `deliveries (endpoint_id, status)`, `deliveries (tenant_id, id)`
+- `messages (tenant_id, id)` (unique, also a foreign-key target), `messages (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL` (unique)
+- `endpoints (tenant_id, id)` (unique, also a foreign-key target), `api_keys (project_id)`, `sessions (tenant_id)`
 
-Table settings: `deliveries` is a high-churn queue table. Its migration sets `fillfactor = 80`, which leaves room for HOT updates of the lease columns, and a tighter per-table autovacuum. Tune both from the k6 results.
+Table settings: `deliveries` is a high-churn queue table. Migration `0001_deliveries_storage` sets `fillfactor = 80`, which leaves room for HOT updates of the lease columns, and autovacuum thresholds of 2% instead of 20%. Tune both from the k6 results.
 
 **Secrets.** Endpoint secrets are encrypted with AES-256-GCM, because they must be decryptable to sign. Ciphertext format: `v1.<keyId>.<base64url(iv ‖ ciphertext ‖ tag)>`, with a random 12-byte IV and the row's `id` as additional authenticated data (so a ciphertext can't be copied to another row). Keys come from `SENDHOOK_ENCRYPTION_KEYS` (§10): the first key encrypts and every key decrypts, so a key can be rotated by adding a new first key. Never log or return secrets, except once on create or reveal.
 
 **Retention.** A scheduled job deletes messages, deliveries and attempts older than `SENDHOOK_RETENTION_DAYS` (default 30), in batches of about 1,000 rows per statement. Partitioning is an open question (§15).
 
-**Migrations.** drizzle-kit generates SQL from the Drizzle schema. The files are committed in `packages/db/migrations/` and shipped inside the `sendhook` package. The runner in `packages/db`:
-- takes `pg_advisory_lock`, so concurrent `migrate()` calls (several pods booting at once) run one at a time
-- applies each file in its own transaction and records its name and SHA-256 checksum in `sendhook.schema_migrations`
-- refuses to run if an applied migration's checksum has changed
+**Migrations** (ADRs 0003 and 0011).
+- **Generation:** `pnpm db:generate` runs drizzle-kit, which writes SQL into `packages/db/migrations/`, then embeds every file into `packages/db/src/migrations.generated.ts` with its SHA-256 checksum. The SQL ships as code, so operators' bundlers can't drop it. `pnpm db:check` fails if the generated module is out of date.
+- **Review:** generated SQL is read in review like any other code. Hand-written migrations come from `drizzle-kit generate --custom`.
 
-Migrations are never edited once released (from 0.1.0).
+The runner (`migrate(pool)` in `packages/db`):
+- takes a session-level `pg_advisory_lock` first, so concurrent calls (several pods booting at once) run one at a time; the schema and `schema_migrations` are created only while holding it
+- turns off the statement timeout for its own session while it works, and restores it before returning the connection to the pool
+- applies each migration in its own transaction, together with the row that records it, with `lock_timeout = 10s`; a failure rolls both back and raises `migration_failed` naming the migration
+- refuses to run anything if an applied migration's checksum has changed (`migration_checksum_mismatch`)
+- ignores migrations the database has but the code doesn't (a newer version already ran): that's normal during a rolling deploy
+
+Each migration runs inside a transaction, so statements that can't run in one (`CREATE INDEX CONCURRENTLY`) aren't supported yet. Migrations are never edited once released (from 0.1.0). Before that, generated SQL may be adjusted in review: `0000_init` creates the schema with `IF NOT EXISTS`, because the runner creates it first.
 
 **Supported Postgres:** 15 to 19, tested in the CI matrix. Compose uses 18. No extensions required.
 
@@ -411,6 +424,7 @@ packages/
   config/         Zod schemas for env vars and library options
   db/             Drizzle schema, SQL migrations, migration runner, tenant-scoped data access
   queue/          Queue interface, PostgresQueue, RedisStreamsQueue
+  testing/        test harness: Postgres container per run, database per test file (no Sendhook deps)
   sdk/            @sendhook/sdk: REST client + verify()
   cli/            @sendhook/cli: init, migrate, worker
 load/             k6 scripts + results

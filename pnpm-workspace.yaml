@@ -10,10 +10,16 @@ catalog:
   # Library code supports Node >= 22.12, so its types come from Node 22: using a
   # newer Node API in a published package fails typecheck.
   "@types/node": ^22.20.7
+  "@testcontainers/postgresql": ^12.2.2
+  "@types/pg": ^8.23.1
+  drizzle-kit: ^0.31.11
+  drizzle-orm: ^0.45.4
   fast-check: ^4.11.0
   oxlint: ^1.95.0
   oxlint-tsgolint: ^7.0.2009
+  pg: ^8.23.1
   prettier: ^3.10.1
+  testcontainers: ^12.2.2
   turbo: ^2.11.13
   typescript: ^7.0.2
   vitest: ^5.1.2
@@ -33,9 +39,21 @@ trustPolicyExclude:
   - undici-types@6.21.0
 # Only direct dependencies may come from git or tarball URLs.
 blockExoticSubdeps: true
-# Dependency install scripts are blocked unless listed in an `allowBuilds` map.
-# None are allowed yet; each addition needs a comment saying why.
+# Dependency install scripts are blocked unless reviewed here. `false` = reviewed and
+# denied (the package works without its script); `true` = reviewed and allowed. Every
+# entry says why. None are allowed so far.
 strictDepBuilds: true
+allowBuilds:
+  # Optional native speed-ups for SSH. Testcontainers pulls them in through its Docker
+  # client, but we talk to the local Docker socket, never over SSH.
+  cpu-features: false
+  ssh2: false
+  # The postinstall only verifies the platform binary, which pnpm already installs as an
+  # optional dependency. Pulled in by drizzle-kit and Vite.
+  esbuild: false
+  # The postinstall only checks for an incompatible version. Pulled in through
+  # Testcontainers' Docker client (gRPC).
+  protobufjs: false
 # Fail on incompatible engines and unmet peer dependencies instead of warning.
 engineStrict: true
 strictPeerDependencies: true
