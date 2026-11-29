@@ -53,10 +53,12 @@ export type { TokenOptions } from "./tokens.ts";
 
 export {
   checkEndpointUrl,
+  eventTypeNamePattern,
   isBlockedAddress,
   isEventTypeName,
   isTenantExternalId,
   maxEndpointUrlLength,
   maxEventTypeNameLength,
+  tenantExternalIdPattern,
 } from "./validation.ts";
 export type { EndpointUrlOptions, EndpointUrlProblem } from "./validation.ts";

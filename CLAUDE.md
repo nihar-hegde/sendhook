@@ -78,6 +78,7 @@ apps/mock-receiver   configurable flaky endpoint for tests and demos
 packages/sendhook    the library (published as `sendhook`): send, management, worker, scheduler jobs, migrate
 packages/core        pure logic: signing, backoff, breaker, classification, SSRF ranges, IDs
 packages/config      Zod schemas for env vars and library options
+packages/contracts   Zod schemas for the REST API: requests, responses, errors (OpenAPI is generated from them)
 packages/db          Drizzle schema, SQL migrations, migration runner, tenant-scoped data access
 packages/queue       Queue interface, PostgresQueue, RedisStreamsQueue
 packages/sdk         @sendhook/sdk: REST client + verify()
@@ -85,7 +86,7 @@ packages/cli         @sendhook/cli: init, migrate, worker
 packages/testing     test harness: one Postgres container per run, one database per test file
 ```
 
-- Dependency direction: `core` ← `config`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
+- Dependency direction: `core` ← `config`, `contracts`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
 - `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
@@ -147,7 +148,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 - Receiver response bodies are attacker-controlled. The dashboard and portal render them as plain text only; never `dangerouslySetInnerHTML`.
 
 **Authentication and sessions** (A07; API2)
-- Operator: `Authorization: Bearer sk_…`, looked up by its SHA-256 hash; revoked keys are rejected.
+- Operator: `Authorization: Bearer shk_…` (format in ADR 0012), looked up by its SHA-256 hash; revoked keys are rejected.
 - Admin and portal sessions are opaque random tokens, stored hashed, short-lived and revocable (spec §9). The admin cookie is `HttpOnly; Secure; SameSite=Strict`. The portal token comes in the URL fragment, is held in memory and is sent as a Bearer header.
 - Rate-limit logins and authentication failures. Auth errors say only `unauthorized`.
 

@@ -2,9 +2,10 @@
  * Every error Sendhook raises on purpose carries a stable `code`. The REST API returns
  * the same code, so clients can branch on it without parsing messages.
  *
- * The HTTP status lives next to each code, so the two can't drift apart. Codes that are
- * never sent over HTTP (configuration, encryption) map to 500: if one ever reaches a
- * client, it's a server-side problem.
+ * The HTTP status lives next to each code, so the two can't drift apart. A 500 means
+ * the fault is ours, so the API never names the cause: it sends every 500 as
+ * `internal_error` and logs the real code. Codes for server-side problems
+ * (configuration, encryption, migrations) therefore map to 500.
  *
  * Codes are part of the public API contract (CLAUDE.md → Contracts): rename or remove
  * one only in a major version. Add codes here when the first code path needs them.

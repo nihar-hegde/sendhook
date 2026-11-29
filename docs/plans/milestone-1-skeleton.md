@@ -124,6 +124,38 @@ Where the build differs from §6, and why:
   - **Spec §13 and CLAUDE.md:** the `packages/testing` layout and dependency rule, commands, and the test-infra env exception.
   - **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations; 0003's status notes the superseded part) and 0012 (API key format), written now because the decisions are already in effect.
 
+## Step 5 notes (2026-11-29)
+
+- **`packages/contracts`** (private, source-only; depends on `core` and `zod`): `common.ts`, `tenants.ts`, `endpoints.ts`, `event-types.ts` and `health.ts`. The entry point exports only the resource, request and list schemas and their types. The building blocks (`idParam`, `listOf`, `isoDateTime`, `jsonValue`, page sizes) stay internal until another package needs one.
+- **Checked against the fastify-type-provider-zod 7.0.0 source** before relying on it. Requests are parsed with `safeParse`, responses are serialized with `safeEncode`, and handlers are typed with `z.output`. So:
+  - timestamps are a Zod codec: handlers return `Date`s, and the wire gets `toISOString()`
+  - transforms are only allowed in request schemas, because encode can't run them; response IDs are plain strings
+  - components come from the global registry, so `.meta({ id })` names them in OpenAPI
+- **`jsonValue` is written out instead of using `z.json()`.** Rendered the way the provider does it, `z.json()` recurses into an unnamed copy of itself and produces `#/components/schemas/__shared#/$defs/schema0`, which isn't a valid OpenAPI reference. The hand-written union recurses into the named instance, giving one `JsonValue` component that refers to itself. It's typed as core's `JsonValue`, so it also rejects `NaN`, `Infinity`, `Date`s and functions from library callers. M2's `send()` payload will reuse it.
+- **Decisions beyond §4.4** (now in spec §6):
+  - **Identifiers:** a tenant's `id` in the API is the operator's ID. The internal `ten_` and `evt_` IDs never leave the server. Endpoints keep `ep_`.
+  - **IDs and status codes:** a malformed path ID is a 400 (the check is syntactic, so it reveals nothing), and an unknown one is a 404.
+  - **Error codes:** the envelope's `code` is an enum of the codes a client can receive, meaning every non-500 code plus `internal_error`. The rule "every 500 goes out as `internal_error`" is written next to the registry in core, and step 7's error handler enforces it.
+  - **Event types:** `archived: boolean` in responses mirrors the PATCH field. `examplePayload` is any JSON value, and `null` means "no example".
+  - **Endpoint URLs:** the contract checks only the shape (`http`/`https`, ≤ 2,048 characters). The service applies `checkEndpointUrl` with `SENDHOOK_ALLOW_PRIVATE_URLS` on every create and update, which also covers library calls.
+  - **Tenants:** upsert leaves missing fields alone on update and starts them empty on create. `metadata` is replaced whole. Tenant `name` is bounded at 256 characters.
+  - **Endpoint event types:** a repeated name in `eventTypes` is rejected, not silently removed.
+  - **Not exposed yet:** `disabledReason` and `rateLimitPerSec` stay out of the endpoint response until the features that set them (M3). Adding a response field later isn't breaking.
+- **Services will use these types** (step 6): they take parsed request types and return resource types, so `sendhook` depends on `contracts`. Library calls in M2 are parsed with the same schemas.
+- **Core changes:** `eventTypeNamePattern` and `tenantExternalIdPattern` are exported, so the schemas use the same regexes and OpenAPI shows them as `pattern`.
+- **No unit tests**, per CLAUDE.md: these schemas are Zod behaviour, covered by step 7's route tests and the OpenAPI snapshot. A throwaway script checked the following, then was deleted:
+  - the codec in both directions, including an invalid `Date` failing to encode
+  - unknown fields stripped on encode
+  - pagination edge cases (`0`, `201`, `abc`, repeated `limit`, empty cursor, unknown key)
+  - ID prefixes, URL schemes, repeated event types, the 51st metadata key
+  - type compatibility between `JsonValue` and the contract types, both ways
+  - the rendered OpenAPI components
+- **A `__proto__` metadata key** is dropped by Zod (assigning a string to `__proto__` is a no-op), so it can't pollute anything. Over HTTP, Fastify's prototype-poisoning guard rejects the body first.
+- **Docs updated in this step:**
+  - **Spec §6:** conventions (identifiers, the 500 rule, `validation_failed`, list and PATCH semantics, timestamps, limits), the endpoint PATCH `status` values, and the split event-type routes.
+  - **Spec §13 and CLAUDE.md:** `packages/contracts` in the layout and the dependency direction.
+  - **Leftover from ADR 0012:** `Bearer sk_…` became `shk_…` in spec §6 and CLAUDE.md.
+
 ---
 
 ## 1. Decisions to confirm
@@ -578,7 +610,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 2 | ✅ **Done; see "Step 2 notes".** **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
 | 3 | ✅ **Done; see "Step 3 notes".** **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
 | 4 | ✅ **Done; see "Step 4 notes".** **db + testing:** schema, first migration, embed script, runner, client; Testcontainers harness + test 6 (scopes, repositories and pagination moved to step 6) | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
-| 5 | **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
+| 5 | ✅ **Done; see "Step 5 notes".** **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
 | 6 | **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
 | 7 | **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |

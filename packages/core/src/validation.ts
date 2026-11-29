@@ -121,7 +121,7 @@ function isPrivateHost(hostname: string): boolean {
 
 /** `invoice.paid`: lowercase dotted segments, each starting with a letter. At most 128 characters. */
 export const maxEventTypeNameLength = 128;
-const eventTypeNamePattern = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+export const eventTypeNamePattern = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 
 export function isEventTypeName(value: string): boolean {
   return (
@@ -134,7 +134,7 @@ export function isEventTypeName(value: string): boolean {
  * restricted to URL-safe characters and must start with a letter or digit. At most 256
  * characters.
  */
-const tenantExternalIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+export const tenantExternalIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
 export function isTenantExternalId(value: string): boolean {
   return tenantExternalIdPattern.test(value);

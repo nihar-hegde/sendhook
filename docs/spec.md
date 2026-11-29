@@ -162,11 +162,15 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 ## 6. REST API
 
 ### Conventions
-- JSON only. Auth: `Authorization: Bearer sk_…` (operator), `Bearer <portal token>` (portal), or the admin session cookie (admin).
-- Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and documented.
-- Lists: cursor pagination, `?limit=` (default 50, max 200) and `?cursor=`; the response includes `nextCursor`.
-- Timestamps in ISO 8601 UTC.
-- Request bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. OpenAPI is generated from those schemas and served at `/docs`.
+- JSON only. Auth: `Authorization: Bearer shk_…` (operator API key, ADR 0012), `Bearer <portal token>` (portal), or the admin session cookie (admin).
+- Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and listed in the OpenAPI document. A 500 always goes out as `internal_error` with a generic message: the real code is logged, never returned.
+- Validation failures are 400 `validation_failed`, with `details.issues` giving each problem's path and message, never the rejected value.
+- Identifiers in paths: endpoints (and later messages and deliveries) by Sendhook's prefixed ID (`/v1/endpoints/ep_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
+- A single resource is a bare object. A list is `{"data": […], "nextCursor": "…" | null}`, paged with `?limit=` (1 to 200, default 50) and `?cursor=` (the previous page's `nextCursor`, opaque to clients).
+- PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
+- Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
+- Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
+- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI document served at `/docs` is generated from them.
 
 ### Operator API
 
@@ -179,7 +183,7 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 | POST | `/v1/tenants/:tenantId/portal-sessions` | `{scope?}` → `{id, url, token, expiresAt}` |
 | DELETE | `/v1/portal-sessions/:id` | Revoke a portal session |
 | POST / GET | `/v1/tenants/:tenantId/endpoints` | Create (returns the secret once) / list |
-| GET / PATCH / DELETE | `/v1/endpoints/:id` | Read / update (url, description, eventTypes, status) / delete |
+| GET / PATCH / DELETE | `/v1/endpoints/:id` | Read / update (url, description, eventTypes, status) / delete. PATCH sets `status` to `active` or `paused` only: `disabled` is set by Sendhook (a 410 or auto-disable), and `active` re-enables. |
 | POST | `/v1/endpoints/:id/test` | Send a sample event of a chosen type |
 | POST | `/v1/endpoints/:id/reveal-secret` | Return the current secret |
 | POST | `/v1/endpoints/:id/rotate-secret` | New secret; the old one stays valid for 24 h (stretch) |
@@ -187,7 +191,8 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 | GET | `/v1/deliveries` | Filter by tenantId, endpointId, status, eventType, time |
 | GET | `/v1/deliveries/:id` | Delivery + all attempts |
 | POST | `/v1/deliveries/:id/replay` | Re-send one |
-| GET / POST / PATCH | `/v1/event-types` | Manage the catalog |
+| GET / POST | `/v1/event-types` | List / create the catalog (`{name, description?, examplePayload?}`; a repeated name is 409 `event_type_exists`) |
+| PATCH | `/v1/event-types/:name` | Update `description`, `examplePayload` or `archived` |
 | GET | `/healthz`, `/readyz`, `/metrics` | Liveness, readiness (DB + queue reachable), Prometheus |
 
 ### Portal API (`/portal/v1/*`)
@@ -422,6 +427,8 @@ packages/
   sendhook/       the library, published as `sendhook`: send, management, worker, scheduler jobs, migrate
   core/           pure logic: signing, backoff, circuit breaker, classification, SSRF ranges, ids
   config/         Zod schemas for env vars and library options
+  contracts/      Zod schemas for the REST API (requests, responses, errors); validation,
+                  serialization and the OpenAPI document come from them
   db/             Drizzle schema, SQL migrations, migration runner, tenant-scoped data access
   queue/          Queue interface, PostgresQueue, RedisStreamsQueue
   testing/        test harness: Postgres container per run, database per test file (no Sendhook deps)
