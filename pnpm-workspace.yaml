@@ -1,0 +1,38 @@
+packages:
+  - apps/*
+  - packages/*
+
+# One version of every shared dependency. Packages reference these with "catalog:".
+# catalogMode: strict makes `pnpm add` refuse versions outside the catalog.
+catalogMode: strict
+catalog:
+  "@changesets/cli": ^3.1.0
+  # Library code supports Node >= 22.12, so its types come from Node 22: using a
+  # newer Node API in a published package fails typecheck.
+  "@types/node": ^22.20.7
+  oxlint: ^1.95.0
+  oxlint-tsgolint: ^7.0.2009
+  prettier: ^3.10.1
+  turbo: ^2.11.13
+  typescript: ^7.0.2
+
+# Supply-chain protection (CLAUDE.md → Dependencies).
+# Don't install versions published less than a day ago (most malicious releases are
+# pulled within hours). Setting it explicitly also turns on minimumReleaseAgeStrict.
+minimumReleaseAge: 1440
+# Fail the install if a package's publish trust drops (e.g. trusted publisher → plain
+# token), which is what a stolen-token release looks like.
+trustPolicy: no-downgrade
+# Narrow, reviewed exceptions only. Each entry says why it is safe.
+trustPolicyExclude:
+  # Published 2024-11-13 by the undici maintainer (matteo.collina); undici's release
+  # lines have mixed provenance. Pinned by @types/node@22 (~6.21.0). Checked 2026-11-29.
+  - undici-types@6.21.0
+# Only direct dependencies may come from git or tarball URLs.
+blockExoticSubdeps: true
+# Dependency install scripts are blocked unless listed in an `allowBuilds` map.
+# None are allowed yet; each addition needs a comment saying why.
+strictDepBuilds: true
+# Fail on incompatible engines and unmet peer dependencies instead of warning.
+engineStrict: true
+strictPeerDependencies: true

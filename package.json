@@ -1,0 +1,29 @@
+{
+  "name": "sendhook-monorepo",
+  "private": true,
+  "description": "Sendhook monorepo: TypeScript-native outbound webhook delivery.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.29.0",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "scripts": {
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives",
+    "typecheck": "turbo run typecheck",
+    "build": "turbo run build",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "catalog:",
+    "@types/node": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "prettier": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  }
+}
