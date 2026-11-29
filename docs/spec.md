@@ -322,26 +322,36 @@ On SIGTERM/SIGINT: stop claiming, wait for in-flight sends (up to 15 s), record 
 
 ## 10. Configuration
 
-Env vars are validated with Zod at startup in `packages/config`, failing fast with a clear message that never echoes secret values. Library options use the same schemas.
+Env vars are validated with Zod at startup in `packages/config` (`loadServerConfig`). Library options use the same schemas.
 
-| Var | Default | Purpose |
-| --- | --- | --- |
-| `DATABASE_URL` | required | Postgres connection (may be pooled) |
-| `SENDHOOK_DATABASE_DIRECT_URL` | unset | Direct, non-pooled connection for LISTEN/NOTIFY; without it, workers only poll |
-| `SENDHOOK_ROLE` | `all` | Server image only: `api`, `worker`, `scheduler` or `all` |
-| `SENDHOOK_QUEUE` | `postgres` | `postgres` or `redis` (redis after 0.1.0) |
-| `REDIS_URL` | required if queue=redis | Redis connection |
-| `SENDHOOK_ENCRYPTION_KEYS` | required | Comma-separated `<keyId>:<base64 of 32 bytes>`; the first key encrypts, all keys decrypt |
-| `SENDHOOK_PUBLIC_URL` | `http://localhost:8080` | Base URL for portal links |
-| `PORT` | `8080` | HTTP port (api role) |
-| `SENDHOOK_WORKER_CONCURRENCY` | `20` | In-flight sends per worker |
-| `SENDHOOK_ENDPOINT_CONCURRENCY` | `5` | In-flight sends per endpoint per worker |
-| `SENDHOOK_MAX_PAYLOAD_BYTES` | `262144` | Ingest limit |
-| `SENDHOOK_RETENTION_DAYS` | `30` | Data retention |
-| `SENDHOOK_ALLOW_PRIVATE_URLS` | `false` | Dev only: disables the SSRF guard; rejected when `NODE_ENV=production` |
-| `SENDHOOK_ADMIN_PASSWORD` | required when the api role runs | Single admin login; at least 16 characters |
-| `NODE_ENV` | `production` | Treated as production when unset |
-| `LOG_LEVEL` | `info` | pino level |
+Rules that apply to every variable:
+- **Fail fast, all at once.** One `config_invalid` error lists every problem, naming the variable and the rule it breaks, never the value.
+- **Empty means unset.** `PORT=` in an env file falls back to the default.
+- **Strict booleans.** Only `true` or `false`; `yes` and `1` are rejected, not coerced.
+- **No unknown `SENDHOOK_*` variables.** One that isn't in this table is an error, because it's almost always a typo that would otherwise be silently ignored.
+- **Secrets are redacted.** The database URL is held in a `Redacted` wrapper and the encryption keys inside a `SecretBox`, so logging or serializing the parsed config never prints them.
+- **Variables land with their feature.** A variable is accepted only once the code that reads it exists. The "Since" column says when each one arrives.
+
+| Var | Default | Since | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | required | M1 | Postgres connection, `postgres://` or `postgresql://` (may be pooled) |
+| `SENDHOOK_ENCRYPTION_KEYS` | required | M1 | Comma-separated `<keyId>:<base64 of 32 bytes>`. Key IDs match `[a-z0-9-]{1,32}`; the first key encrypts, all keys decrypt. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. |
+| `SENDHOOK_ROLE` | `all` | M1 | Server image only. M1 accepts `api` and `all` (which means the API). `worker` and `scheduler` arrive with those roles. |
+| `SENDHOOK_MIGRATE_ON_BOOT` | `true` | M1 | Run migrations (under the advisory lock) before the server starts |
+| `HOST` | `127.0.0.1` | M1 | Address to listen on. The Docker image sets `0.0.0.0`. |
+| `PORT` | `8080` | M1 | HTTP port (api role), 1 to 65535 |
+| `SENDHOOK_MAX_PAYLOAD_BYTES` | `262144` | M1 | Largest accepted request body, 1 KiB to 16 MiB |
+| `SENDHOOK_ALLOW_PRIVATE_URLS` | `false` | M1 | Dev only: disables the SSRF guard; rejected when `NODE_ENV=production` |
+| `NODE_ENV` | `production` | M1 | `production`, `development` or `test`. Treated as production when unset. |
+| `LOG_LEVEL` | `info` | M1 | pino level: `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `SENDHOOK_DATABASE_DIRECT_URL` | unset | M2 | Direct, non-pooled connection for LISTEN/NOTIFY; without it, workers only poll |
+| `SENDHOOK_WORKER_CONCURRENCY` | `20` | M2 | In-flight sends per worker |
+| `SENDHOOK_ENDPOINT_CONCURRENCY` | `5` | M3 | In-flight sends per endpoint per worker |
+| `SENDHOOK_RETENTION_DAYS` | `30` | M3 | Data retention |
+| `SENDHOOK_ADMIN_PASSWORD` | required when the api role runs | M4 | Single admin login; at least 16 characters |
+| `SENDHOOK_PUBLIC_URL` | `http://localhost:8080` | M5 | Base URL for portal links |
+| `SENDHOOK_QUEUE` | `postgres` | M7 | `postgres` or `redis` |
+| `REDIS_URL` | required if queue=redis | M7 | Redis connection |
 
 ---
 

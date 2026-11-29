@@ -180,7 +180,7 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 
 **Write**
 - **Integration tests by default** (Vitest + Testcontainers, real Postgres; real Redis once that backend exists). Drive the system the way users do, through the REST API or the library API. Assert what can be observed: database state, what the mock receiver got, and that the signature verifies with the official Standard Webhooks library.
-- **Unit tests only in `packages/core`**, where the logic is pure and has real edge cases: signing vectors, backoff bounds, the classification table, SSRF ranges, breaker transitions. Write one table-driven test (`it.each`) per function, or a fast-check property for invariants such as "the delay always falls within 50–100% of the step".
+- **Unit tests only for pure logic with real edge cases:** `packages/core` (signing vectors, backoff bounds, the classification table, SSRF ranges, breaker transitions) and env parsing in `packages/config`. Everything else is covered by integration tests. Write one table-driven test (`it.each`) per function, or a fast-check property for invariants such as "the delay always falls within 50–100% of the step".
 - **Guarantee tests:** one per guarantee and safety rule, each actively trying to break it (kill a worker mid-send, cut the DB connection with Toxiproxy, hang an endpoint, flush Redis, read across tenants). These are the most important tests in the repo.
 - **Contract test:** a snapshot of the generated OpenAPI document, so an accidental API change fails CI.
 - **Every bug fix starts with a failing test** that reproduces the bug.

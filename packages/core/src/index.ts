@@ -23,6 +23,8 @@ export type {
 
 export type { RandomBytes } from "./random.ts";
 
+export { Redacted } from "./redacted.ts";
+
 export { SecretBox } from "./secret-box.ts";
 export type { EncryptionKey, SecretBoxOptions } from "./secret-box.ts";
 

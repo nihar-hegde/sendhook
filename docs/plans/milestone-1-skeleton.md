@@ -71,6 +71,25 @@ Where the build differs from §6, and why:
 - **Lint while writing the tests:** `import * as fc from "fast-check"` (the default import trips `import/no-named-as-default-member`), and `split("")` instead of spreading a string (`no-misused-spread`).
 - **Docs updated in this step:** CLAUDE.md (what "pure" allows in core; one `SendhookError` class with a code registry) and spec §8 (the blocked ranges).
 
+## Step 3 notes (2026-11-29)
+
+- **`packages/config`:**
+  - `loadServerConfig(env)` takes the environment as an argument (only `main.ts` passes `process.env`), so tests pass plain objects.
+  - `parseEncryptionKeys()` turns `SENDHOOK_ENCRYPTION_KEYS` into a `SecretBox`.
+  - Zod 4 checks each variable's format. Cross-variable rules and the key ring are checked in plain code, so every problem is reported in one `config_invalid` error.
+- **Additions beyond §4.3:**
+  - An unknown `SENDHOOK_*` variable is an error, to catch typos like `SENDHOOK_MIGRATE_ON_BOT`.
+  - Empty values count as unset.
+  - The payload limit is bounded to 1 KiB–16 MiB.
+- **New in core: `Redacted<T>`.** `ServerConfig.database.url` is wrapped in it. `JSON.stringify`, `util.inspect` and `String()` print `[redacted]`, so logging the config can't leak the database password. The `SecretBox` keeps keys in `#private` fields, so it serializes as `{}`.
+- **Strict base64 for keys.** Node's base64 decoder silently skips invalid characters, so a value with a stray `!` could still decode to 32 bytes. Keys must survive a decode/encode round trip.
+- **Tests:** one test file, 23 cases. Four injected bugs were each caught, then reverted: dropping the round trip, the production guard, the unknown-variable check, and making `Redacted` leak in JSON. One table row was tightened during this check, because the original "not base64" example would have passed even without the round trip.
+- **Lint applies to tests too.** It caught an `as` cast in a test helper, which now parses the error details with a Zod schema instead. It also caught `sort()` (now `toSorted()`) and an object in a template literal.
+- **Docs updated in this step:**
+  - **Spec §10:** the rules list; a "Since" column so each variable arrives with its feature; `HOST` and `SENDHOOK_MIGRATE_ON_BOOT`; the bounds for port and payload size.
+  - **CLAUDE.md:** unit tests cover env parsing as well as core.
+  - **`.env.example`:** the M1 variables, with a key-generation command.
+
 ---
 
 ## 1. Decisions to confirm
@@ -523,7 +542,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 0 | ✅ **Done 2026-11-29; see "Step 0 results".** **Spike (gate):** confirm on Node 26 + TS 7 that (a) Node's type stripping runs an app that imports a workspace package's `.ts` source through pnpm's symlink, (b) `tsc --noEmit` accepts `.ts` import extensions, (c) Oxlint type-aware works with this tsconfig and every planned rule exists, and (d) tsdown inlines a source-only package and writes `.d.ts` via isolated declarations. If any of these fails, apply the fallback in §11 before continuing. | A throwaway two-package repo in the scratchpad | none |
 | 1 | **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
 | 2 | ✅ **Done; see "Step 2 notes".** **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
-| 3 | **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
+| 3 | ✅ **Done; see "Step 3 notes".** **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
 | 4 | **db + testing:** schema, first migration, embed script, runner, client, scopes, repositories, pagination; Testcontainers harness + test 6 | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
 | 5 | **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
 | 6 | **services** in `packages/sendhook` | covered by steps 7–8 | `feat(sendhook): management services` |

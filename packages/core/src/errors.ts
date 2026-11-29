@@ -12,6 +12,7 @@
 export const errorCodes = {
   invalid_id: 400,
   internal_error: 500,
+  config_invalid: 500,
   encryption_keys_invalid: 500,
   encryption_key_not_found: 500,
   decryption_failed: 500,

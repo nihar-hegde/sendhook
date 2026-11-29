@@ -17,6 +17,7 @@ catalog:
   turbo: ^2.11.13
   typescript: ^7.0.2
   vitest: ^5.1.2
+  zod: ^4.6.7
 
 # Supply-chain protection (CLAUDE.md → Dependencies).
 # Don't install versions published less than a day ago (most malicious releases are
