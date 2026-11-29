@@ -60,6 +60,17 @@ Where the build differs from §6, and why:
 - **`pnpm lint` exits 1 with "No files found" until step 2 adds code.** We deliberately don't pass `--no-error-on-unmatched-pattern`, so a broken ignore pattern can never make CI pass silently. A temporary probe file confirmed the config loads and the type-aware rules fire.
 - **Turborepo telemetry:** Turborepo sends anonymous telemetry unless it's disabled. CI sets `TURBO_TELEMETRY_DISABLED=1`. Locally it's the author's choice (`pnpm exec turbo telemetry disable`).
 
+## Step 2 notes (2026-11-29)
+
+- **`packages/core` contents:** `errors`, `random`, `encoding`, `ids`, `tokens`, `secret-box` and `validation`, plus an `index.ts` that lists every export by name.
+- **`json.ts` and `assert-never.ts` are deferred** until the first code that uses them ("nothing ahead of need"). Nothing in M1 parses raw JSON yet, because Fastify does it. `assertNever` lands with the first exhaustive `switch` on a union.
+- **No `as` casts in core.** Branded IDs are produced only through the `isId()` type guard, including inside `newId()`. `typescript/no-unsafe-type-assertion` never needed an exception.
+- **SSRF finding.** `node:net` `BlockList` already checks IPv4-mapped IPv6 addresses against the IPv4 rules. Adding the `::ffff:0:0/96` range that spec §8 listed would make `BlockList` block *every* IPv4 address (`8.8.8.8` included), so it's left out on purpose. The spec has been corrected. `::/96` (which covers `::` and `::1`) and `fec0::/10` were added.
+- **The encryption key ring is the `SecretBox` class.** Its constructor is private, so only `SecretBox.create()` can build one, which validates the keys. It uses `authTagLength: 16` on both cipher and decipher, so truncated GCM tags are rejected.
+- **Tests:** 4 files, 120 cases (table rows and properties counted one by one), 123 ms. Three injected bugs were each caught, then reverted: widening `172.16/12`, ignoring the context on decrypt, and leaving a character out of the checksum.
+- **Lint while writing the tests:** `import * as fc from "fast-check"` (the default import trips `import/no-named-as-default-member`), and `split("")` instead of spreading a string (`no-misused-spread`).
+- **Docs updated in this step:** CLAUDE.md (what "pure" allows in core; one `SendhookError` class with a code registry) and spec §8 (the blocked ranges).
+
 ---
 
 ## 1. Decisions to confirm
@@ -511,7 +522,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | --- | --- | --- | --- |
 | 0 | ✅ **Done 2026-11-29; see "Step 0 results".** **Spike (gate):** confirm on Node 26 + TS 7 that (a) Node's type stripping runs an app that imports a workspace package's `.ts` source through pnpm's symlink, (b) `tsc --noEmit` accepts `.ts` import extensions, (c) Oxlint type-aware works with this tsconfig and every planned rule exists, and (d) tsdown inlines a source-only package and writes `.d.ts` via isolated declarations. If any of these fails, apply the fallback in §11 before continuing. | A throwaway two-package repo in the scratchpad | none |
 | 1 | **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
-| 2 | **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
+| 2 | ✅ **Done; see "Step 2 notes".** **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
 | 3 | **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
 | 4 | **db + testing:** schema, first migration, embed script, runner, client, scopes, repositories, pagination; Testcontainers harness + test 6 | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
 | 5 | **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |

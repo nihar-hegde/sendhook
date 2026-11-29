@@ -276,9 +276,11 @@ interface Queue {
 ### Outbound HTTP and SSRF guard
 - All deliveries go through one undici `Agent` with `connect: { lookup, timeout: 3000 }`. The custom `lookup` resolves the hostname, checks **every** resolved address, and hands only checked addresses to the socket. The check and the connect therefore use the same IP, which prevents DNS rebinding. TLS still uses the hostname for SNI and certificate checks.
 - A DNS failure is a retryable network error. Nothing is sent (fail closed).
-- Blocked ranges (in `packages/core`, using `node:net` `BlockList`; IPv4-mapped IPv6 addresses are checked against the IPv4 rules):
+- Blocked ranges (`packages/core/src/validation.ts`, using `node:net` `BlockList`):
   - IPv4: 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
-  - IPv6: ::/128, ::1/128, ::ffff:0:0/96 (mapped), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64), 100::/64, 2001::/32 (Teredo), 2001:db8::/32, 2002::/16 (6to4), fc00::/7, fe80::/10, ff00::/8
+  - IPv6: ::/96 (unspecified, loopback, deprecated IPv4-compatible), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64), 100::/64, 2001::/32 (Teredo), 2001:db8::/32, 2002::/16 (6to4), fc00::/7, fe80::/10, fec0::/10 (deprecated site-local), ff00::/8
+  - IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are judged by the IPv4 address inside them: `BlockList` checks them against the IPv4 rules. There is deliberately **no** `::ffff:0:0/96` entry, because `BlockList` would then also match every plain IPv4 address (`8.8.8.8` included). The tests pin this behaviour.
+  - Anything that isn't an IP address counts as blocked (fail closed).
 - Check on endpoint create and update, and again at every send.
 - `SENDHOOK_ALLOW_PRIVATE_URLS=true` turns the guard off for local development only. Config validation rejects it when `NODE_ENV=production`.
 

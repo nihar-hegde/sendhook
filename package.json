@@ -9,11 +9,13 @@
     "node": ">=26.13"
   },
   "scripts": {
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:unit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives",
-    "typecheck": "turbo run typecheck",
+    "typecheck": "tsc --noEmit -p . && turbo run typecheck",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
     "build": "turbo run build",
     "changeset": "changeset"
   },
@@ -24,6 +26,7 @@
     "oxlint-tsgolint": "catalog:",
     "prettier": "catalog:",
     "turbo": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

@@ -10,11 +10,13 @@ catalog:
   # Library code supports Node >= 22.12, so its types come from Node 22: using a
   # newer Node API in a published package fails typecheck.
   "@types/node": ^22.20.7
+  fast-check: ^4.11.0
   oxlint: ^1.95.0
   oxlint-tsgolint: ^7.0.2009
   prettier: ^3.10.1
   turbo: ^2.11.13
   typescript: ^7.0.2
+  vitest: ^5.1.2
 
 # Supply-chain protection (CLAUDE.md → Dependencies).
 # Don't install versions published less than a day ago (most malicious releases are

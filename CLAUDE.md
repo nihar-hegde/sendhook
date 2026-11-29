@@ -83,7 +83,7 @@ packages/cli         @sendhook/cli: init, migrate, worker
 ```
 
 - Dependency direction: `core` ← `config`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`.
-- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env. It takes time and randomness as arguments.
+- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
 
@@ -100,10 +100,10 @@ packages/cli         @sendhook/cli: init, migrate, worker
 - Read env vars only in `packages/config`. Everything else receives typed config.
 - SQL: use Drizzle's query builder or its parameterized `sql` template. Never build SQL by string concatenation. `sql.raw` is only for compile-time constants.
 - Keep transactions short and pass `tx` explicitly. No network calls inside a transaction.
-- Pure functions in `core` take `now` and `random` as inputs. SQL uses the database's `now()` for leases and scheduling, so workers on different hosts agree.
+- SQL uses the database's `now()` for leases and scheduling, so workers on different hosts agree. Application code that needs the time passes it into `core` explicitly.
 
 **Errors and async**
-- Throw `SendhookError` subclasses with a stable `code` (the same codes the API returns) and attach `cause`. Never throw strings.
+- Throw `SendhookError` (one class, no subclasses) with a stable `code` from the registry in `packages/core/src/errors.ts`. The registry maps each code to its HTTP status, and the API returns the same codes. Attach `cause`. Never throw strings or plain `Error`s on purpose, and never put raw input or secrets in a message.
 - Never swallow an error. Every `catch` either handles it, rethrows it with context, or logs and counts it.
 - Expected delivery outcomes (4xx, 5xx, timeouts, DNS failures) are return values (a result union from the classifier), not exceptions.
 - No floating promises (enforced by lint). Every query and outbound call has a timeout or an `AbortSignal`; pass signals down.
