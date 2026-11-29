@@ -15,8 +15,17 @@ export type {
   SessionKind,
 } from "./domain.ts";
 
-export { errorCodes, isSendhookError, SendhookError } from "./errors.ts";
-export type { ErrorCode, SendhookErrorOptions } from "./errors.ts";
+export {
+  errorCodes,
+  isSendhookError,
+  SendhookError,
+  validationFailed,
+} from "./errors.ts";
+export type {
+  ErrorCode,
+  SendhookErrorOptions,
+  ValidationIssue,
+} from "./errors.ts";
 
 export { idPrefixes, isId, newId, parseId } from "./ids.ts";
 export type {

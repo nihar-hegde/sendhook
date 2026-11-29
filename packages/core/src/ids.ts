@@ -58,8 +58,9 @@ const ulidPattern = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
 /**
  * Creates a new ID. The ULID part is a 48-bit millisecond timestamp followed by 80
- * random bits, so IDs of one kind sort by creation time. Lists use that for keyset
- * pagination on `id` alone.
+ * random bits, so IDs of one kind sort by creation time, to the millisecond: IDs made in
+ * the same millisecond sort by their random bits. Lists use that for keyset pagination
+ * on `id` alone. The order is total and stable, so paging never skips or repeats a row.
  */
 export function newId<P extends IdPrefix>(
   prefix: P,

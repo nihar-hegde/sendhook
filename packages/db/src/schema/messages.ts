@@ -30,7 +30,7 @@ export const messages = sendhook.table(
       foreignColumns: [tenants.projectId, tenants.id],
     }).onDelete("cascade"),
     // Target of the deliveries foreign key. It also serves "a tenant's messages, newest
-    // first": IDs are ULIDs, so ordering by id is ordering by creation time.
+    // first": IDs are ULIDs, so id order is creation order to the millisecond.
     unique("messages_tenant_id_unique").on(table.tenantId, table.id),
     // Partial, so rows without a key take no space in the index.
     uniqueIndex("messages_idempotency_key_unique")

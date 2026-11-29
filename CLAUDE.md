@@ -3,8 +3,10 @@
 Open-source (MIT), TypeScript-native **outbound** webhook delivery. An app (the **operator**) hands Sendhook an event for one of its customers (a **tenant**). Sendhook stores it, fans it out to that tenant's subscribed endpoints, signs it (Standard Webhooks), delivers it, retries, dead-letters what can't be delivered, supports replay, and logs every attempt. It runs as a library inside a Node app (`npm i sendhook`) or as a server (one Docker image + Postgres).
 
 **Where things live**
+- `docs/state.md`: where the work stands (current step, what's done, decisions in flight, open follow-ups). **Read it at the start of every session, and update it at the end of every turn that changes code, docs, decisions or the next step.**
 - `docs/spec.md`: the design and source of truth (data model, APIs, delivery engine, config, roadmap). Read the relevant section before changing behaviour.
 - `docs/decisions/`: ADRs, the *why* behind each choice. Read the relevant one before re-opening a decision.
+- `docs/plans/`: milestone plans, with notes on what each step decided.
 - This file: how to work in the repo. It links to the spec instead of repeating it, so the two can't drift.
 
 If code, spec and this file disagree, stop and raise it. Don't silently pick one.
@@ -124,7 +126,7 @@ packages/testing     test harness: one Postgres container per run, one database 
 Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These are requirements, not suggestions.
 
 **Access control and tenant isolation** (A01; API1, API3, API5)
-- Every tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forTenant(projectId, tenantId)`). Route handlers never build unscoped queries.
+- Every project- or tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forProject(db, projectId)`, `forTenant(db, tenant)`). The only unscoped operations are `ensureProject` and `lookupApiKey`, which establish the scope. Route handlers never build queries at all: they call services.
 - Scope comes from credentials, never from the request: the project from the API key, the tenant from the portal session.
 - A resource in another tenant or project returns 404, not 403.
 - Request schemas are `z.strictObject` with explicit fields, so nothing can be mass-assigned. Every route declares a response schema, so Fastify serializes only the listed fields and internal columns can't leak.
@@ -167,7 +169,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 - Containers: multi-stage build, non-root user, no secrets in images or layers, healthcheck on `/healthz`.
 
 **Logging and alerting** (A09)
-- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure).
+- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure). Services emit these through the `audit` sink passed to `createServices`, after the change is committed, so every entry point is covered.
 - When a change adds a failure mode someone should be alerted to, add a metric for it (spec §12).
 
 **Supply chain and integrity** (A03, A08): see "Dependencies" and "CI and release". Released migrations are immutable, and the runner verifies their checksums.

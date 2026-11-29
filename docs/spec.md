@@ -166,7 +166,8 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 - Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and listed in the OpenAPI document. A 500 always goes out as `internal_error` with a generic message: the real code is logged, never returned.
 - Validation failures are 400 `validation_failed`, with `details.issues` giving each problem's path and message, never the rejected value.
 - Identifiers in paths: endpoints (and later messages and deliveries) by Sendhook's prefixed ID (`/v1/endpoints/ep_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
-- A single resource is a bare object. A list is `{"data": […], "nextCursor": "…" | null}`, paged with `?limit=` (1 to 200, default 50) and `?cursor=` (the previous page's `nextCursor`, opaque to clients).
+- A single resource is a bare object. A list is `{"data": […], "nextCursor": "…" | null}`, paged with `?limit=` (1 to 200, default 50) and `?cursor=` (the previous page's `nextCursor`, opaque to clients; a cursor that wasn't returned by the API is 400 `invalid_cursor`). Paging is keyset-based, so items created while a client pages never shift or repeat.
+- Lists are newest first, ordered by ID. IDs are ULIDs, so that's creation order to the millisecond: items created in the same millisecond come in a stable but arbitrary order. The event-type catalog is the exception: it's alphabetical by name.
 - PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
 - Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
 - Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
@@ -409,7 +410,7 @@ The principles are in `CLAUDE.md` → Testing: integration tests first, behaviou
 
 ## 12. Observability
 
-pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). Never log secrets, API keys, tokens or full payloads.
+pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
 
 Prometheus metrics (prefix `sendhook_`): `events_ingested_total`, `delivery_attempts_total{result}`, `delivery_latency_seconds` (histogram, ingest → 2xx), `attempt_duration_seconds`, `queue_ready_depth`, `queue_scheduled_depth`, `circuit_open`, `dead_deliveries_total`. The Grafana dashboard JSON is committed in `deploy/`.
 
@@ -439,6 +440,8 @@ deploy/           docker-compose.yml (Postgres, server, mock receiver; Prometheu
 docs/
   spec.md         this file
   decisions/      ADRs
+  plans/          milestone plans, with what each step decided
+  state.md        where the work stands; the hand-off between sessions
 ```
 
 - The delivery engine lives in `packages/sendhook`, so library mode and server mode run the same code. `apps/server` is a thin shell around it.

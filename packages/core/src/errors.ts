@@ -11,7 +11,15 @@
  * one only in a major version. Add codes here when the first code path needs them.
  */
 export const errorCodes = {
+  validation_failed: 400,
   invalid_id: 400,
+  invalid_cursor: 400,
+  unauthorized: 401,
+  tenant_not_found: 404,
+  endpoint_not_found: 404,
+  event_type_not_found: 404,
+  api_key_not_found: 404,
+  event_type_exists: 409,
   internal_error: 500,
   config_invalid: 500,
   encryption_keys_invalid: 500,
@@ -58,4 +66,23 @@ export class SendhookError extends Error {
 
 export function isSendhookError(value: unknown): value is SendhookError {
   return value instanceof SendhookError;
+}
+
+/** One problem with an input: where it is and what's wrong. Never the rejected value. */
+export interface ValidationIssue {
+  readonly path: readonly (string | number)[];
+  readonly message: string;
+}
+
+/**
+ * The one shape every input error has, whether Zod found it at the HTTP edge or a service
+ * found it later (an endpoint URL that config forbids): `validation_failed` with
+ * `details.issues`. Clients handle both the same way.
+ */
+export function validationFailed(
+  issues: readonly ValidationIssue[],
+): SendhookError {
+  return new SendhookError("validation_failed", "The request is invalid.", {
+    details: { issues },
+  });
 }

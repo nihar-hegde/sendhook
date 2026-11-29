@@ -156,6 +156,67 @@ Where the build differs from §6, and why:
   - **Spec §13 and CLAUDE.md:** `packages/contracts` in the layout and the dependency direction.
   - **Leftover from ADR 0012:** `Bearer sk_…` became `shk_…` in spec §6 and CLAUDE.md.
 
+## Step 6 notes (2026-11-29)
+
+- **Layering:** routes (step 7) → services (`packages/sendhook`) → scoped repositories (`packages/db`) → Drizzle. Services never write SQL. Routes never touch the database.
+- **`packages/db` additions:**
+  - **`scope.ts`.** `forProject(db, projectId)` returns `{ apiKeys, tenants, eventTypes, endpoints }`. `forTenant(db, tenant)` returns `{ endpoints }`, and its argument is a tenant row a project scope returned. The package exports only these two, never the repository factories, so nothing outside `db` can build an unscoped query.
+  - **Repositories** (`repositories/*.ts`). One file per resource, each with an explicit interface. They return rows, or `undefined` / `false` for "not found" and "conflict". Services turn those into errors.
+  - **Two documented unscoped operations.** `ensureProject` (the CLI's init) and `lookupApiKey` (auth) are the operations that establish a scope.
+  - **`pagination.ts`.** Keyset paging. The cursor is the base64url of the last sort key. It must survive a decode/encode round trip and match the key's pattern, otherwise the error is `invalid_cursor`.
+  - **`results.ts`.** `violatesConstraint(error, name)` sees through Drizzle's `DrizzleQueryError` to pg's `DatabaseError`, narrowing with `instanceof`, no cast. `onlyRow()` is for statements that must return a row.
+- **Query decisions:**
+  - **Conflicts don't throw.** Event-type create uses `ON CONFLICT DO NOTHING RETURNING`: an empty result means the name is taken, so there's no error to parse, and the constraint decides between concurrent creates.
+  - **Tenant upsert is one statement.** `ON CONFLICT DO UPDATE` sets only the provided fields plus `updated_at`, because `$onUpdate` doesn't apply to upserts. `created` means "the returned ID is the one we generated", which avoids the `xmax = 0` trick.
+  - **`ensureProject`** uses `DO UPDATE SET slug = excluded.slug`, so RETURNING always gives the row with no race. An existing project keeps its name.
+  - **Endpoint update** is `UPDATE … FROM tenants … RETURNING`, so the response's external `tenantId` comes from the same statement.
+  - **Endpoint create** catches only the `endpoints_tenant_fk` violation (the tenant was deleted between lookup and insert) and reports `tenant_not_found`. Every other error is rethrown.
+  - **The secret stays out of reads.** Reads list their columns explicitly, without `secret_encrypted`. Only `findSecret` selects it.
+  - **Writes go through allow-lists.** Every write copies the settable fields one by one, so a stray property (a body's `id`, say) can never reach a column. That's CLAUDE.md's "never merge untrusted objects".
+  - **An empty PATCH is a read.** There's no write, and `updated_at` doesn't move.
+  - **Setting an endpoint's `status`** clears `disabled_reason`.
+  - **Archiving twice** keeps the first `archived_at` (`coalesce`).
+  - **`last_used_at`** is written only when it's over 60 s old, judged by the database's `now()`. The update repeats the condition, so concurrent requests write at most once.
+- **List order:**
+  - **Tenants and endpoints:** newest first by ID.
+  - **Event types:** alphabetical by name, a deviation from §4.5. The unique `(project_id, name)` index serves that order (there's no `(project_id, id)` index on event types), and a catalog reads better by name.
+- **Found while verifying: ULIDs order to the millisecond.** IDs made in the same millisecond sort by their random bits, so "newest first" is exact only to the millisecond. Paging is still correct, because the order is total and stable. The comments in `ids.ts`, `tenants.ts` and `messages.ts` and spec §6 now say so. Monotonic ULIDs would only help within one process, so they weren't added.
+- **`packages/sendhook` (new):**
+  - `createServices({ db, secretBox, allowPrivateUrls, audit })` returns `{ projects, apiKeys, tenants, eventTypes, endpoints }`. There's no `clock` option (planned in §4.6), because nothing needs one yet.
+  - **`Caller` = `{ projectId, actor }`.** Every scoped method takes one, built from credentials only: `apiKeys.authenticate()`, or the CLI after `projects.ensure()`. `Actor` is `api_key` (with its ID) or `cli`. Step 7's `request.operator` from §4.7 becomes `request.caller`.
+  - **Audit events come from services, not routes.** They go through the `audit` sink, after the change: `{ action, actor, projectId, targetId }`, IDs only. That covers HTTP, the CLI and the M2 library alike. Actions: `api_key.create`, `api_key.revoke`, and `endpoint.create`, `endpoint.update`, `endpoint.delete` and `endpoint.reveal_secret`.
+  - **What services do:** generate IDs (the endpoint ID has to exist before encryption, as the AAD), generate and encrypt secrets, check URLs with `checkEndpointUrl`, map rows to the contract resource types and throw the `*_not_found` errors.
+  - **URL problems** use `validationFailed([{ path: ["url"], message }])`. That's the same shape step 7 gives Zod issues, so clients handle both the same way. The messages come from a `Record<EndpointUrlProblem, string>`, which is exhaustive at compile time without a `switch`.
+  - **`apiKeys.authenticate`** returns the same `unauthorized` for malformed, unknown and revoked keys. A malformed key or a bad checksum never reaches the database. Looking a key up by its SHA-256 doesn't need `timingSafeEqual`, and the comment says why.
+  - **`apiKeys.revoke`** exists because step 7's revoked-key test needs a way to revoke. It's idempotent, and an unknown key is `api_key_not_found`.
+  - **`private: true` until M2.** The public facade and the tsdown build arrive then. Internal packages are devDependencies (ADR 0010).
+  - **`isolatedDeclarations` is on.** A probe confirmed it checks only this package's own files, so Zod- and Drizzle-inferred types in internal packages aren't flagged.
+- **Core:**
+  - New error codes: `validation_failed`, `invalid_cursor`, `unauthorized`, `tenant_not_found`, `endpoint_not_found`, `event_type_not_found`, `api_key_not_found` and `event_type_exists`.
+  - New helper: `validationFailed(issues)`, plus the `ValidationIssue` type.
+  - `project_slug_taken` wasn't needed: `ensureProject` replaces a plain create.
+  - Messages are generic and never echo input.
+- **No new tests**, per §10: steps 7 and 8 test this through the API and CLI. A throwaway integration test (6 cases against real Postgres) checked the following before being deleted:
+  - every service operation
+  - cross-project isolation on every endpoint, tenant and event-type operation
+  - pagination across pages, and bad cursors
+  - SQL `NULL` for an empty example payload
+  - archive idempotence
+  - the `last_used_at` throttle
+  - the tenant-deleted race path
+
+  Three injected bugs were each caught, then reverted: dropping the project filter on endpoint lookups, dropping the cursor round trip, and always reporting `created`.
+- **For step 7:**
+  - `DrizzleQueryError` carries `query` and `params` (tenant metadata now, full payloads in M2). The error handler and the pino serializers must never log `params`.
+  - The D9 dependencies need the author's approval first.
+- **For later:**
+  - Deleting a tenant or endpoint cascades in one statement. With a large delivery history, that could hit the 10 s `statement_timeout`. Revisit in M3 together with retention batching.
+  - The published `.d.ts` (M2): oxc isolated declarations can't infer the contract types (`z.output<…>`). Choose between tsdown's `tsgo` declaration emit and explicit interfaces.
+  - M1 has no user-facing way to revoke an API key until the M4 admin API.
+- **Docs updated in this step:**
+  - **Spec:** §6 (list order, cursor errors), §12 (services emit audit events) and §13 (`docs/plans`, `docs/state.md`).
+  - **CLAUDE.md:** the scoped-access rule now names `forProject` / `forTenant` and the two unscoped operations; the audit rule says services emit; `docs/state.md` (the session hand-off file the author asked for) is now listed.
+
 ---
 
 ## 1. Decisions to confirm
@@ -606,12 +667,12 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | # | Step | Verify | Commit |
 | --- | --- | --- | --- |
 | 0 | ✅ **Done 2026-11-29; see "Step 0 results".** **Spike (gate):** confirm on Node 26 + TS 7 that (a) Node's type stripping runs an app that imports a workspace package's `.ts` source through pnpm's symlink, (b) `tsc --noEmit` accepts `.ts` import extensions, (c) Oxlint type-aware works with this tsconfig and every planned rule exists, and (d) tsdown inlines a source-only package and writes `.d.ts` via isolated declarations. If any of these fails, apply the fallback in §11 before continuing. | A throwaway two-package repo in the scratchpad | none |
-| 1 | **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
+| 1 | ✅ **Done; see "Step 1 notes".** **Foundation:** git init, root configs (§6), compose, `.env.example`, LICENSE, short README, `.vscode`, Changesets | `pnpm install`; `pnpm format:check`; `pnpm lint` on an empty tree | `chore: scaffold monorepo tooling` |
 | 2 | ✅ **Done; see "Step 2 notes".** **core:** errors, ids, encoding, tokens, secret-box, validation, json, assert-never + unit tests 1–4 | `pnpm check` | `feat(core): ids, tokens, secret encryption, validation` |
 | 3 | ✅ **Done; see "Step 3 notes".** **config:** server env schema, key ring parsing + test 5 | `pnpm check` | `feat(config): validated server configuration` |
 | 4 | ✅ **Done; see "Step 4 notes".** **db + testing:** schema, first migration, embed script, runner, client; Testcontainers harness + test 6 (scopes, repositories and pagination moved to step 6) | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
 | 5 | ✅ **Done; see "Step 5 notes".** **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
-| 6 | **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
+| 6 | ✅ **Done; see "Step 6 notes".** **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
 | 7 | **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
