@@ -217,6 +217,68 @@ Where the build differs from §6, and why:
   - **Spec:** §6 (list order, cursor errors), §12 (services emit audit events) and §13 (`docs/plans`, `docs/state.md`).
   - **CLAUDE.md:** the scoped-access rule now names `forProject` / `forTenant` and the two unscoped operations; the audit rule says services emit; `docs/state.md` (the session hand-off file the author asked for) is now listed.
 
+## Step 7 notes (2026-11-29)
+
+- **`apps/server`** (`@sendhook/server`, private):
+  - `main.ts` is the composition root. `lifecycle.ts` holds the crash handlers and the graceful shutdown. `logger.ts` creates the pino logger.
+  - `http/` holds `build-app.ts`, `validation.ts`, `error-handler.ts`, `request-hooks.ts`, `request-context.ts`, `api-key-auth.ts` and `openapi.ts`, plus `routes/` (`health.routes.ts`, `responses.ts` and `v1/` with `index.ts`, tenants, endpoints and event types).
+  - The `roles/api.ts` file from §3 became a `switch (config.role)` in `main.ts`, with `assertNever`. `assertNever` now exists in core, for its first exhaustive switch.
+- **D9 changed: no new dependencies beyond the approved list.**
+  - `fastify-plugin` isn't needed. The hooks and error handler are plain functions called on the root instance in `buildApp`, and `/v1` auth is an encapsulated `onRequest` hook, which is exactly the scoping we want.
+  - `pino-pretty` is deferred until someone wants pretty local logs. `knip` moves to step 9.
+  - `openapi-types` was added as a dev dependency. It's types only (12.1.3, MIT, no dependencies, no install scripts), and a **required peer** of fastify-type-provider-zod that `strictPeerDependencies` won't install without. CLAUDE.md's approved list now names it.
+  - Catalog: `fastify` ^5.12.8, `fastify-type-provider-zod` ^7.0.0, `@fastify/swagger` ^9.9.5, `@fastify/swagger-ui` ^6.1.5, `pino` ^10.4.0, `openapi-types` ^12.1.3.
+- **Request validation uses our own compiler** (`validation.ts`, 10 lines) instead of the provider's. The provider's reports a `/`-joined path, which is lossy for keys containing `/`, and copies every Zod issue field, including any `input`. Ours returns `validationFailed(issues)` (path and message only), so the error handler handles it like any `SendhookError`. Responses still use the provider's `serializerCompiler`, which encodes with Zod, so `Date`s become ISO strings and unlisted fields are dropped.
+- **Error handler.** Every non-2xx response is the envelope.
+  - **`SendhookError`:** its own status; a 500 goes out as `internal_error`.
+  - **Fastify's errors:** mapped by code. Body too large is 413 `payload_too_large`. A wrong media type is 415 `unsupported_media_type`. Invalid or empty JSON, including a `__proto__` key, is 400 `invalid_json`. Any other Fastify 4xx is 400 `invalid_request` with a generic message, because Fastify's messages can quote input.
+  - **Response-serialization failures:** 500.
+  - **Unknown routes:** 404 `not_found`.
+  - **Logging:** 500s at `error`, 503s at `warn`. 401s also get `WWW-Authenticate: Bearer`.
+  - **New codes:** `invalid_json`, `invalid_request`, `not_found`, `payload_too_large`, `unsupported_media_type` and `service_unavailable`.
+- **Bug found and fixed (test first): NUL characters.**
+  - Postgres can't store U+0000 in `text` or `jsonb`, so a tenant name or example payload containing `"\u0000"` reached the database and came back as a 500.
+  - `storableString` in contracts now refuses it, for every request string and for the strings and keys inside `jsonValue`. `send()` payloads in M2 inherit this. Endpoint URLs check it separately, because the URL parser accepts and percent-encodes a NUL while the raw string is what gets stored.
+  - The test fails with 500 when the fix is switched off.
+- **Logging never leaks query values.**
+  - `DrizzleQueryError` puts the query's parameters in its message (and so its stack). Postgres's message and detail can quote values (22P02 does).
+  - `summarizeDatabaseError` in db keeps only the SQL text plus code, constraint, table, column, severity and routine. `serializeError` in the server is an allow-list for everything else.
+  - Fastify merges an instance's own serializers over its defaults, so ours applies to the lines Fastify writes too. The health test proves this through `request.log`.
+- **Fastify settings:**
+  - Request IDs are `req_<ulid>`, echoed in `x-request-id`; a client-sent ID is ignored.
+  - `requestTimeout` is 30 s.
+  - `routerOptions.maxParamLength` is 256: the default of 100 would refuse long tenant IDs, and a test covers a 256-character ID. The top-level option is deprecated.
+  - `forceCloseConnections: "idle"` and `return503OnClosing: true`.
+  - `text/plain` parsing is removed, so it's a 415.
+  - `LogController` replaces the deprecated `requestIdLogLabel`.
+- **Shutdown 503s come from Fastify, with its own body.** A custom gate that answered with the envelope was built and then dropped: `inject()` refuses to run once `close()` has started, so testing it needed a real socket racing the shutdown, which would be flaky. Spec §6 tells clients to retry any 503.
+- **Headers:**
+  - `x-content-type-options: nosniff` on every response.
+  - **`cache-control: no-store` on every `/v1` response**, not only create and reveal-secret as §4.7 planned: the responses all carry tenant data. CLAUDE.md is updated.
+  - No CORS: the API is server-to-server.
+- **OpenAPI:**
+  - 3.1, with components from `.meta({ id })`. `/v1` routes get `security` from an `onRoute` hook, so it can't be forgotten. Tags per resource.
+  - Each route declares its error statuses through `routes/responses.ts`. A 204 is declared as `z.null()`, which @fastify/swagger documents with no content.
+  - The provider writes every named schema twice (`Tenant` and `TenantInput`). `withoutUnusedSchemas` drops any component the paths don't reference, transitively, which takes it from 22 components to 12.
+- **`pingDatabase(pool)`** (db) backs `/readyz`. It's `SELECT 1` with pg's per-query `query_timeout` of 1 s, which @types/pg doesn't declare, so it's passed through a typed variable.
+- **`pnpm dev`** brings up Compose (`up --detach --wait`), then runs `node --watch --env-file-if-exists=../../.env src/main.ts`. No dotenv dependency.
+- **Lint and format changes:**
+  - `oxc/no-async-endpoint-handlers` is off. It's an Express rule, and Fastify awaits async handlers and sends rejections to the error handler.
+  - `**/__snapshots__/` is in `.prettierignore`, because Prettier was reflowing the OpenAPI snapshot so it no longer matched byte for byte.
+- **Tests:** 9 files and 60 tests, about 2.5 s with the container already running.
+  - **Route tests:** tenants (9), endpoints (17, including a 10-row validation table) and event types (5).
+  - **Auth (9 cases):** includes "broken JSON from a stranger is still a 401".
+  - **Isolation:** routes are discovered from the OpenAPI document. A route that takes a body fails the test until `bodies` has one. B's data is checked afterwards.
+  - **Errors (10 cases).**
+  - **Health and failure:** with the pool closed, `/readyz` is 503 and `/v1` is a generic 500, and no key, key hash or `params:` appears in the logs.
+  - **OpenAPI snapshot.**
+  - **Logger:** a real 22P02 error's value stays out of the log.
+  - Three injected bugs were each caught, then reverted: no project filter on endpoint lookups (isolation failed), the auth hook unregistered (37 failures), and pino's default error serializer (both log-safety tests failed).
+- **Smoke test:** the real server against Compose Postgres migrated on boot and served `/healthz`, `/readyz`, `/docs` and `/docs/json`. `/v1` without a key got a 401 with the headers above. SIGTERM shut it down cleanly. The container and volume were removed afterwards.
+- **Docs updated in this step:**
+  - **Spec:** §6 (content-type errors, auth failures, response headers, NUL, OpenAPI location, shutdown 503s) and §12 (`requestId` and the error serializer).
+  - **CLAUDE.md:** `openapi-types` on the approved list, the `pnpm dev` description, and `no-store` on operator API responses.
+
 ---
 
 ## 1. Decisions to confirm
@@ -673,7 +735,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 4 | ✅ **Done; see "Step 4 notes".** **db + testing:** schema, first migration, embed script, runner, client; Testcontainers harness + test 6 (scopes, repositories and pagination moved to step 6) | `pnpm test:integration`; read the generated SQL | `feat(db): schema, migrations and migration runner` |
 | 5 | ✅ **Done; see "Step 5 notes".** **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
 | 6 | ✅ **Done; see "Step 6 notes".** **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
-| 7 | **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
+| 7 | ✅ **Done; see "Step 7 notes".** **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
 | 10 | **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |

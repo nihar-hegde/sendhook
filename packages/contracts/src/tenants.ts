@@ -1,6 +1,6 @@
 import { tenantExternalIdPattern } from "@sendhook/core";
 import { z } from "zod";
-import { isoDateTime, listOf } from "./common.ts";
+import { isoDateTime, listOf, storableString } from "./common.ts";
 
 // A tenant is addressed by the operator's own ID for that customer (`cus_123`), so the
 // API's `id` is the external ID. Sendhook's internal `ten_` ID never leaves the server.
@@ -16,13 +16,13 @@ export const tenantExternalId = z
     example: "cus_123",
   });
 
-const tenantName = z.string().min(1).max(256);
+const tenantName = storableString.min(1).max(256);
 
 const maxMetadataKeys = 50;
 
 /** Free-form string labels, bounded like Stripe's metadata so a tenant row stays small. */
 const tenantMetadata = z
-  .record(z.string().min(1).max(40), z.string().max(500))
+  .record(storableString.min(1).max(40), storableString.max(500))
   .refine((metadata) => Object.keys(metadata).length <= maxMetadataKeys, {
     message: `At most ${maxMetadataKeys} keys.`,
   })

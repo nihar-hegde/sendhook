@@ -1,6 +1,6 @@
 import { eventTypeNamePattern, maxEventTypeNameLength } from "@sendhook/core";
 import { z } from "zod";
-import { isoDateTime, jsonValue, listOf } from "./common.ts";
+import { isoDateTime, jsonValue, listOf, storableString } from "./common.ts";
 
 // Event types are addressed by name (`/v1/event-types/invoice.paid`). In milestone 1 the
 // catalog is descriptive: endpoints may subscribe to names that aren't in it.
@@ -14,7 +14,7 @@ export const eventTypeName = z
   )
   .meta({ example: "invoice.paid" });
 
-const description = z.string().min(1).max(500);
+const description = storableString.min(1).max(500);
 
 /** Any JSON value. `null` means "no example", so a PATCH can clear it. */
 const examplePayload = jsonValue;

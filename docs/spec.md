@@ -162,7 +162,9 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 ## 6. REST API
 
 ### Conventions
-- JSON only. Auth: `Authorization: Bearer shk_…` (operator API key, ADR 0012), `Bearer <portal token>` (portal), or the admin session cookie (admin).
+- JSON only: a body of any other type is 415 `unsupported_media_type`; malformed or empty JSON (and a `__proto__` key) is 400 `invalid_json`; a body over `SENDHOOK_MAX_PAYLOAD_BYTES` is 413 `payload_too_large`; an unknown route is 404 `not_found`.
+- Auth: `Authorization: Bearer shk_…` (operator API key, ADR 0012), `Bearer <portal token>` (portal), or the admin session cookie (admin). Every authentication failure is the same 401 `unauthorized` with `WWW-Authenticate: Bearer`, and it's checked before the body is read.
+- Every response carries `X-Request-Id` (`req_…`, the ID in the server's log lines; a client-sent one is ignored) and `X-Content-Type-Options: nosniff`. Operator API responses also send `Cache-Control: no-store`, since they carry tenant data and, on create and reveal, a signing secret.
 - Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and listed in the OpenAPI document. A 500 always goes out as `internal_error` with a generic message: the real code is logged, never returned.
 - Validation failures are 400 `validation_failed`, with `details.issues` giving each problem's path and message, never the rejected value.
 - Identifiers in paths: endpoints (and later messages and deliveries) by Sendhook's prefixed ID (`/v1/endpoints/ep_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
@@ -170,8 +172,10 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 - Lists are newest first, ordered by ID. IDs are ULIDs, so that's creation order to the millisecond: items created in the same millisecond come in a stable but arbitrary order. The event-type catalog is the exception: it's alphabetical by name.
 - PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
 - Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
+- Strings can't contain the NUL character (U+0000), which Postgres can't store; that includes the strings and keys inside JSON values such as `examplePayload`.
 - Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
-- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI document served at `/docs` is generated from them.
+- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI 3.1 document (`/docs/json`, browsable at `/docs`) is generated from them; a snapshot test fails on any unplanned change.
+- During a graceful shutdown, Fastify answers new requests with 503 and `Connection: close`, using its own body rather than the error envelope. Clients should retry any 503 or 5xx without a parseable envelope, as they would one from a proxy.
 
 ### Operator API
 
@@ -410,7 +414,7 @@ The principles are in `CLAUDE.md` → Testing: integration tests first, behaviou
 
 ## 12. Observability
 
-pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
+pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines, and the `requestId` on every line written while serving a request. Errors are logged through an allow-list serializer: database errors keep only the SQL text (placeholders, no values) and Postgres's code, constraint, table and column, because Drizzle's message and Postgres's message and detail can quote the values a query used. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
 
 Prometheus metrics (prefix `sendhook_`): `events_ingested_total`, `delivery_attempts_total{result}`, `delivery_latency_seconds` (histogram, ingest → 2xx), `attempt_duration_seconds`, `queue_ready_depth`, `queue_scheduled_depth`, `circuit_open`, `dead_deliveries_total`. The Grafana dashboard JSON is committed in `deploy/`.
 

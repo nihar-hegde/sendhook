@@ -45,7 +45,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 | Quality | Oxlint (type-aware) · Prettier · Vitest 5 · Testcontainers (+ Toxiproxy module) · fast-check · k6 |
 | CI | GitHub Actions · CodeQL · zizmor · Dependabot |
 
-**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
+**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
 
 ## Commands
 
@@ -53,7 +53,7 @@ Milestone 1 creates these scripts. Keep this list in sync with the root `package
 
 ```bash
 pnpm install            # frozen lockfile in CI; pnpm's release-age gate stays on
-pnpm dev                # Compose (Postgres) + server (role=all) + dashboard + mock receiver, in watch mode
+pnpm dev                # Compose (Postgres) + server (role=all) in watch mode; env from .env (copy .env.example). Dashboard and mock receiver join later
 pnpm check              # format check + lint + typecheck + unit tests; run before every commit
 pnpm test               # unit + integration (needs Docker)
 pnpm test:unit
@@ -165,7 +165,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 
 **Misconfiguration** (A02)
 - Secure defaults. Config is validated at startup and fails fast with a clear message that contains no secret values.
-- Dashboard and portal responses send a CSP (portal `frame-ancestors` from `portal_allowed_origins`), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Secret-bearing API responses send `Cache-Control: no-store`.
+- Dashboard and portal responses send a CSP (portal `frame-ancestors` from `portal_allowed_origins`), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Operator API responses send `Cache-Control: no-store` (they carry tenant data, and two of them a signing secret).
 - Containers: multi-stage build, non-root user, no secrets in images or layers, healthcheck on `/healthz`.
 
 **Logging and alerting** (A09)

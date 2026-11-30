@@ -10,6 +10,7 @@
   },
   "scripts": {
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:unit",
+    "dev": "docker compose -f deploy/docker-compose.yml up --detach --wait && pnpm --filter @sendhook/server dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives",

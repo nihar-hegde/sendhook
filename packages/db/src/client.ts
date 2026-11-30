@@ -37,6 +37,24 @@ export function createPool(options: PoolOptions): Pool {
   return pool;
 }
 
+/**
+ * Resolves if the database answers `SELECT 1` within `timeoutMs`, and throws otherwise.
+ * It backs the readiness probe. Getting a connection from the pool is bounded separately,
+ * by the pool's 5 s connect timeout.
+ */
+export async function pingDatabase(
+  pool: Pool,
+  timeoutMs = 1000,
+): Promise<void> {
+  // pg supports a per-query `query_timeout` (lib/client.js), but @types/pg leaves it out
+  // of `QueryConfig`. A typed variable passes it without a cast.
+  const query: { text: string; query_timeout: number } = {
+    text: "SELECT 1",
+    query_timeout: timeoutMs,
+  };
+  await pool.query(query);
+}
+
 export type Database = NodePgDatabase<typeof schema>;
 
 /** A typed Drizzle handle over the pool. camelCase in TypeScript, snake_case in SQL. */

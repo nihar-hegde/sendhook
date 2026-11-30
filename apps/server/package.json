@@ -1,0 +1,33 @@
+{
+  "name": "@sendhook/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sendhook's server mode: one entrypoint whose SENDHOOK_ROLE picks what it runs. In milestone 1 that's the operator REST API.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@fastify/swagger": "catalog:",
+    "@fastify/swagger-ui": "catalog:",
+    "@sendhook/config": "workspace:*",
+    "@sendhook/contracts": "workspace:*",
+    "@sendhook/core": "workspace:*",
+    "@sendhook/db": "workspace:*",
+    "fastify": "catalog:",
+    "fastify-type-provider-zod": "catalog:",
+    "pino": "catalog:",
+    "sendhook": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@sendhook/testing": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-orm": "catalog:",
+    "openapi-types": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

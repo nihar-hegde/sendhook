@@ -4,7 +4,7 @@ import {
   type EndpointStatus,
 } from "@sendhook/core";
 import { z } from "zod";
-import { idParam, isoDateTime, listOf } from "./common.ts";
+import { idParam, isoDateTime, listOf, storableString } from "./common.ts";
 import { eventTypeName } from "./event-types.ts";
 
 /**
@@ -16,9 +16,13 @@ import { eventTypeName } from "./event-types.ts";
 const endpointUrl = z
   .url({ protocol: /^https?$/ })
   .max(maxEndpointUrlLength)
+  // The URL parser accepts a NUL and percent-encodes it, but the raw string is stored.
+  .refine((value) => !value.includes("\u0000"), {
+    message: "Must not contain the NUL character (U+0000).",
+  })
   .meta({ example: "https://example.com/webhooks" });
 
-const description = z.string().min(1).max(500);
+const description = storableString.min(1).max(500);
 
 const maxEventTypes = 100;
 

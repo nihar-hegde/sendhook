@@ -13,3 +13,6 @@ pnpm-lock.yaml
 packages/db/src/migrations.generated.ts
 # Owned by drizzle-kit.
 packages/db/migrations/meta/
+
+# Test snapshots are written by Vitest and compared byte for byte.
+**/__snapshots__/

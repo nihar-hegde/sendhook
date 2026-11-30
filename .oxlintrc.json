@@ -55,7 +55,8 @@
     "unicorn/prefer-node-protocol": "error",
     "node/no-process-env": "error",
     "eqeqeq": "error",
-    "no-console": "error"
+    "no-console": "error",
+    "oxc/no-async-endpoint-handlers": "off"
   },
   "overrides": [
     {

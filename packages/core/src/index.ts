@@ -1,6 +1,8 @@
 // Public surface of @sendhook/core. Every export is listed by name (no `export *`), so
 // adding to the surface is always a deliberate, reviewable change.
 
+export { assertNever } from "./assert-never.ts";
+
 export {
   deliveryStatuses,
   endpointStatuses,
