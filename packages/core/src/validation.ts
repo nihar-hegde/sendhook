@@ -130,6 +130,18 @@ export function isEventTypeName(value: string): boolean {
 }
 
 /**
+ * A project's slug (`default`, `staging`): the stable handle `sendhook init` and library
+ * mode use to name a project. Lowercase letters, digits and hyphens, starting with a
+ * letter or digit, at most 63 characters. The database's `projects_slug_check` constraint
+ * is built from this same pattern.
+ */
+export const projectSlugPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export function isProjectSlug(value: string): boolean {
+  return projectSlugPattern.test(value);
+}
+
+/**
  * The operator's own ID for a tenant (e.g. `cus_123`). It appears in URL paths, so it's
  * restricted to URL-safe characters and must start with a letter or digit. At most 256
  * characters.

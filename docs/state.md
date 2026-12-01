@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-11-29, step 7 finished, waiting for commit approval
+- Last updated: 2026-12-01, step 8 committed; step 9 not started
 
 ## Where we are
 
@@ -19,12 +19,11 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   | 4 | `fe91564 feat(db): …` | schema, embedded migrations, runner, Testcontainers harness |
   | 5 | `f474841 feat(contracts): REST API schemas` | Zod request/response/error schemas |
   | 6 | `85e015e feat(sendhook): management services` | services in `packages/sendhook`; scoped data access in `packages/db` |
+  | 7 | `87f1f4e feat(tests): …` | the operator API server in `apps/server` with its tests (the subject names only the tests) |
+  | 8 | `feat(cli): migrate and init commands` | the `sendhook` CLI in `packages/cli` (see "Step 8 notes") |
 
-- **Step 7 is done but not committed.** It's the operator API server in `apps/server`. See "Step 7 notes" in the plan.
-  - `pnpm check` passes (143 unit tests), the integration tests pass (70: 10 in db, 60 in the server), and `db:check` is clean.
-  - A smoke test of the real `main.ts` against Compose Postgres passed.
-  - The proposed commit is `feat(server): operator API for tenants, endpoints and event types`.
-- **Next:** with the author's OK, commit step 7, then step 8 (CLI: `sendhook migrate`, `sendhook init` + test 14, then the curl demo from the plan's "Done when").
+- **Nothing is in progress.** At the step 8 commit, `pnpm check` (143 unit tests), all 83 integration tests (db 10, server 60, CLI 13) and `db:check` passed, and the plan's "Done when" curl demo ran end to end.
+- **Next:** step 9, once the author says "start step 9": CI (GitHub Actions, CodeQL, zizmor, Dependabot, PR template). Settle the Node-version question under "Open items" first, and ask before adding `knip`.
 
 ## How we work
 
@@ -44,19 +43,19 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - Throwaway checks go in a temporary file inside the repo (they need workspace imports) and are deleted afterwards.
 - Accept an intended OpenAPI change with `pnpm vitest run --project integration apps/server/src/test/openapi.int.test.ts -u`, then review the diff.
 
-## Map of what exists (for step 8)
+## Map of what exists (for step 9)
 
-- **Server:** `apps/server/src/main.ts` (composition root), `http/build-app.ts` (`buildApp`), and the tests' `test/build-test-app.ts` (`buildTestApp`, `createOperator`, `parseBody`, `anyString`).
-- **`sendhook`:** `createServices({ db, secretBox, allowPrivateUrls, audit })`.
-  - The CLI's init uses `services.projects.ensure({ slug, name })` and then `services.apiKeys.create({ projectId, actor: { kind: "cli" } }, { name })`, which returns `.key` once.
-- **`@sendhook/db`:** `createPool`, `createDatabase`, `migrate`, `pingDatabase` and `summarizeDatabaseError`.
-- **`@sendhook/config`:** `loadServerConfig(env)`. The CLI needs only `DATABASE_URL` and `SENDHOOK_ENCRYPTION_KEYS`, so step 8 may want a narrower CLI config schema.
+- **Packages:** core, config, contracts, db, testing (internal, source-only); `sendhook` and `@sendhook/cli` (private until release, no build yet); `apps/server`.
+- **What CI must run:** `pnpm install --frozen-lockfile`, `pnpm check` (format, lint, typecheck, unit), `pnpm test:integration` (Testcontainers, so Docker on the runner), `pnpm db:check`, the OpenAPI snapshot (part of the integration tests), and `pnpm build` (no package builds anything yet).
+- **CLI:** `pnpm sendhook init | migrate`. `init` prints only the key on stdout.
+- **Server tests:** `apps/server/src/test/build-test-app.ts` (`buildTestApp`, `createOperator`, `parseBody`, `anyString`).
 
 ## Open items and follow-ups
 
-- **Step 8:** the CLI validates `--slug` against `^[a-z0-9][a-z0-9-]{0,62}$` before calling `projects.ensure`. A bad slug would otherwise hit the CHECK constraint and come out as an internal error.
-- **Step 8 (ask first):** M1 has no user-facing way to revoke an API key until the M4 admin API. Consider `sendhook api-keys revoke`.
-- **Step 9:** `knip` (from D9) needs the author's approval when CI is set up. `pino-pretty` is deferred.
+- **Step 9, Node versions:** CLAUDE.md says CI runs on Node 22, 24 and 26 for the published packages, but the root `package.json` has `engines: >=26.13` with `engineStrict`, so `pnpm install` refuses Node 22/24. Nothing is built or published yet either. Decide with the author, for example: the full pipeline on 26 now, and the 22/24 matrix (against built packages) when tsdown builds arrive.
+- **Step 9:** `knip` (from D9) needs the author's approval. `pino-pretty` is deferred.
+- **Step 9:** the step 7 commit's subject (`feat(tests): …`) names only the tests. It could be reworded before the first push, if the author wants.
+- **Ask the author:** M1 has no user-facing way to revoke an API key until the M4 admin API. `sendhook api-keys revoke` would close the gap.
 - **Spec §6 / CLAUDE.md:** rate-limiting authentication failures is still M5 (plan §12). API keys are 256-bit, so this is about load, not guessing.
-- **M2:** the published `.d.ts` for `sendhook`. oxc isolated declarations can't infer the contract types (`z.output<typeof schema>`). Choose between tsdown's `tsgo` declaration emit and explicit interfaces. `sendhook` stays `private: true` until then.
+- **M2:** the published `.d.ts` for `sendhook`. oxc isolated declarations can't infer the contract types (`z.output<typeof schema>`). Choose between tsdown's `tsgo` declaration emit and explicit interfaces. `sendhook` stays `private: true` until then. The CLI's `worker` command arrives with the worker.
 - **M3:** deleting a tenant or endpoint cascades in one statement. With large delivery histories, that can hit the 10 s `statement_timeout`. Revisit with retention batching.

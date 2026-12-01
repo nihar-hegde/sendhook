@@ -1,4 +1,4 @@
-import type { ProjectId } from "@sendhook/core";
+import { projectSlugPattern, type ProjectId } from "@sendhook/core";
 import { sql } from "drizzle-orm";
 import { check, jsonb, text } from "drizzle-orm/pg-core";
 import { createdAt } from "./columns.ts";
@@ -27,7 +27,9 @@ export const projects = sendhook.table(
   (table) => [
     check(
       "projects_slug_check",
-      sql`${table.slug} ~ '^[a-z0-9][a-z0-9-]{0,62}$'`,
+      // One source for the rule: the pattern the CLI checks is the one Postgres enforces.
+      // `sql.raw` is safe here: the pattern is a compile-time constant without a quote.
+      sql`${table.slug} ~ ${sql.raw(`'${projectSlugPattern.source}'`)}`,
     ),
   ],
 );

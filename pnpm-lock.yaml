@@ -157,6 +157,36 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
+  packages/cli:
+    devDependencies:
+      '@sendhook/config':
+        specifier: workspace:*
+        version: link:../config
+      '@sendhook/core':
+        specifier: workspace:*
+        version: link:../core
+      '@sendhook/db':
+        specifier: workspace:*
+        version: link:../db
+      '@sendhook/testing':
+        specifier: workspace:*
+        version: link:../testing
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.7
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      sendhook:
+        specifier: workspace:*
+        version: link:../sendhook
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
   packages/config:
     dependencies:
       '@sendhook/core':

@@ -64,11 +64,14 @@ function oneOf<const T extends readonly [string, ...string[]]>(values: T) {
   return z.enum(values, { error: `must be one of: ${values.join(", ")}` });
 }
 
+/** `DATABASE_URL`, shared with the CLI's config. */
+export const databaseUrlVariable = z
+  .string({ error: "is required" })
+  .refine(isPostgresUrl, "must be a postgres:// or postgresql:// URL");
+
 /** Every variable the server reads. Each message describes the rule, never the value. */
 const envSchema = z.object({
-  DATABASE_URL: z
-    .string({ error: "is required" })
-    .refine(isPostgresUrl, "must be a postgres:// or postgresql:// URL"),
+  DATABASE_URL: databaseUrlVariable,
   SENDHOOK_ENCRYPTION_KEYS: z.string({ error: "is required" }),
   SENDHOOK_ROLE: oneOf(serverRoles).default("all"),
   SENDHOOK_MIGRATE_ON_BOOT: flag.default(true),
@@ -181,7 +184,7 @@ function isPostgresUrl(value: string): boolean {
   );
 }
 
-function withoutEmptyValues(
+export function withoutEmptyValues(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
   const values: Record<string, string> = {};
@@ -193,7 +196,7 @@ function withoutEmptyValues(
   return values;
 }
 
-function configInvalid(issues: readonly ConfigIssue[]): SendhookError {
+export function configInvalid(issues: readonly ConfigIssue[]): SendhookError {
   const lines = issues.map(
     ({ variable, problem }) => `- ${variable} ${problem}`,
   );

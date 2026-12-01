@@ -376,6 +376,21 @@ Rules that apply to every variable:
 | `SENDHOOK_QUEUE` | `postgres` | M7 | `postgres` or `redis` |
 | `REDIS_URL` | required if queue=redis | M7 | Redis connection |
 
+### CLI (`@sendhook/cli`, command `sendhook`)
+
+The CLI reads only `DATABASE_URL` (`loadCliConfig`). It usually shares an env file with the server, so the server's other settings are neither required nor checked.
+
+| Command | Does |
+| --- | --- |
+| `sendhook migrate` | Applies the embedded migrations, under the advisory lock, so it's safe to run from several places at once. Reports what it applied. |
+| `sendhook init [--slug <slug>] [--name <name>]` | Migrates, creates the project if no project has this slug (default `default`; the name defaults to the slug and is used only on create), then mints an API key. Running it again prints a new key for the same project. |
+| `sendhook worker` | M2: runs the delivery worker as its own process. |
+
+- **Output:** stdout carries the command's result and nothing else: for `init`, the API key on one line, so `KEY=$(sendhook init)` works. The key is shown only this once, because only its hash is stored. Progress, notes and an `audit:` line per security-relevant change go to stderr.
+- **Exit codes:** `0` success; `1` failure (bad configuration, database unreachable, migration failed); `2` wrong usage (unknown command or flag, invalid `--slug` or `--name`), which also prints the usage.
+- **Errors:** described in one line. Database errors are named by Postgres code and constraint only, never by message, so no query value, password or key reaches the terminal.
+- **Flags:** parsed strictly (`node:util` `parseArgs`), so a mistyped flag is an error, never ignored. Secrets come from the environment, never from flags, which would show up in `ps` and shell history.
+
 ---
 
 ## 11. Testing

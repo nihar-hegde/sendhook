@@ -65,7 +65,8 @@ pnpm typecheck          # tsc --noEmit for root configs, then every package via 
 pnpm build              # turbo run build
 pnpm db:generate        # drizzle-kit: SQL migration from schema changes, then embed it
 pnpm db:check           # fails if the embedded migrations are out of date
-pnpm db:migrate         # apply migrations to DATABASE_URL (arrives with the CLI)
+pnpm db:migrate         # apply migrations to DATABASE_URL (pnpm sendhook migrate)
+pnpm sendhook <command> # the CLI from source, reading .env if present: init, migrate (spec §10)
 pnpm changeset          # describe a change to a published package
 ```
 

@@ -279,6 +279,49 @@ Where the build differs from §6, and why:
   - **Spec:** §6 (content-type errors, auth failures, response headers, NUL, OpenAPI location, shutdown 503s) and §12 (`requestId` and the error serializer).
   - **CLAUDE.md:** `openapi-types` on the approved list, the `pnpm dev` description, and `no-store` on operator API responses.
 
+## Step 8 notes (2026-12-01)
+
+- **`packages/cli`** (`@sendhook/cli`, private until release; no build yet, because nothing is published before 0.1.0):
+  - `run(args, env, io)` returns an exit code: 0 ok, 1 failed, 2 wrong usage. `main.ts` is the only file that touches `process`.
+  - `parse-command.ts` parses strictly with `node:util` `parseArgs`. A wrong command line is a returned value, not an exception, and gets exit 2 plus the usage.
+  - `commands/migrate.ts` and `commands/init.ts` hold the two commands.
+  - `describe-error.ts` turns any error into one safe line. `output.ts` holds the stdout/stderr types.
+- **Output contract:** for `init`, stdout carries the API key alone, so `KEY=$(pnpm -s sendhook init)` works. Progress, notes and an `audit:` line go to stderr. The CLI's audit sink is its stderr, IDs only.
+- **`init` needs only `DATABASE_URL`.** It creates projects and API keys, and keys are hashed, not encrypted, so no encryption keys are involved.
+  - `loadCliConfig` in config reuses the server's `DATABASE_URL` rule and its `config_invalid` error. It doesn't check server-only variables: a shared env file's server setting shouldn't block a migration.
+  - `sendhook` now also exports `createProjectService` and `createApiKeyService`, so the CLI builds only those. This goes beyond §4.6, which planned only `createServices`.
+- **`init` details:**
+  - `--slug` defaults to `default`. `--name` defaults to the slug, which differs from the "Default" planned in §4.8, but is simpler and predictable. The name is used only on create.
+  - The API key is named "Created by sendhook init".
+  - Running it again reuses the project (`ensureProject`) and prints a new key. That's the M1 way to get another key.
+- **One slug rule.** `projectSlugPattern` and `isProjectSlug` are in core. The DB's `projects_slug_check` is built from the same constant via `sql.raw` (a compile-time constant with no quote). drizzle-kit reported "No schema changes", so the SQL is identical.
+- **Errors in the terminal** follow the cause chain. Database errors are named by Postgres code and constraint only, for the same reason as the server's log serializer: Drizzle and Postgres messages can carry query values. Connection errors that have an empty message fall back to their code (`ECONNREFUSED`).
+- **Root scripts:**
+  - `pnpm sendhook <command>` is `node --env-file-if-exists=.env packages/cli/src/main.ts`.
+  - `pnpm db:migrate` is `pnpm sendhook migrate`.
+- **Test 14** (`cli.int.test.ts`, 13 cases, run in-process against an empty database):
+  - `init` migrates, creates `default` and prints a working key on stdout alone.
+  - Running it again gives a new key for the same project, and there's still only one project with that slug.
+  - `--slug` and `--name` work.
+  - `migrate` reports "up to date".
+  - Six usage errors give exit 2.
+  - `--help` prints the usage.
+  - A missing `DATABASE_URL` gives exit 1 and names the variable.
+  - An unreachable database gives exit 1 and never prints the password.
+  - "Works" means the key passes `apiKeys.authenticate`, the same check the API's auth hook runs.
+  - Three injected bugs were each caught, then reverted: the key also written to stderr, slug validation disabled, and the database URL echoed in an error.
+- **The "Done when" demo ran end to end** against Compose Postgres, with the environment passed inline and no `.env` written:
+  - `pnpm sendhook init` printed only the key.
+  - `POST /v1/tenants` returned 201.
+  - `POST /v1/tenants/cus_123/endpoints` returned 201 with the `whsec_` secret.
+  - `GET` on that endpoint returned 200 without the secret.
+  - A second `init` reused the project.
+  - SIGTERM shut the server down cleanly. The container and volume were removed afterwards.
+- **Not added:** `sendhook api-keys revoke`. M1 still has no user-facing revoke until the M4 admin API. It's raised with the author as an option.
+- **Docs updated in this step:**
+  - **Spec §10:** a CLI subsection covering commands, output, exit codes, errors and flags.
+  - **CLAUDE.md:** the commands list (`pnpm sendhook`, `pnpm db:migrate`).
+
 ---
 
 ## 1. Decisions to confirm
@@ -736,7 +779,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 5 | ✅ **Done; see "Step 5 notes".** **contracts:** common schemas, tenant, endpoint and event-type resources | `pnpm typecheck` (exercised by the route tests) | `feat(contracts): REST API schemas` |
 | 6 | ✅ **Done; see "Step 6 notes".** **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
 | 7 | ✅ **Done; see "Step 7 notes".** **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
-| 8 | **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
+| 8 | ✅ **Done; see "Step 8 notes".** **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
 | 10 | **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
 | 11 | **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |

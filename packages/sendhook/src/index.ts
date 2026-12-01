@@ -8,6 +8,10 @@ export type { AuditAction, AuditEvent, AuditSink } from "./audit.ts";
 export type { Actor, Caller } from "./caller.ts";
 export { createServices } from "./create-services.ts";
 export type { Services, ServicesOptions } from "./create-services.ts";
+// The CLI builds just these two: it needs no encryption keys, because it only creates
+// projects and API keys (stored hashed, not encrypted).
+export { createApiKeyService } from "./services/api-keys.ts";
+export { createProjectService } from "./services/projects.ts";
 export type {
   ApiKey,
   ApiKeyService,

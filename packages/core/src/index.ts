@@ -67,9 +67,11 @@ export {
   eventTypeNamePattern,
   isBlockedAddress,
   isEventTypeName,
+  isProjectSlug,
   isTenantExternalId,
   maxEndpointUrlLength,
   maxEventTypeNameLength,
+  projectSlugPattern,
   tenantExternalIdPattern,
 } from "./validation.ts";
 export type { EndpointUrlOptions, EndpointUrlProblem } from "./validation.ts";
