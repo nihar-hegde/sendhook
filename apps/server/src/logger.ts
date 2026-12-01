@@ -60,10 +60,7 @@ const maxCauseDepth = 5;
  * `summarizeDatabaseError`). Fastify and pino use this for every `err` field, including
  * the ones Fastify logs itself.
  */
-export function serializeError(
-  error: unknown,
-  depth = 0,
-): Record<string, unknown> {
+function serializeError(error: unknown, depth = 0): Record<string, unknown> {
   if (depth >= maxCauseDepth) {
     return { type: "[cause chain truncated]" };
   }

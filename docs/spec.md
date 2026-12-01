@@ -423,7 +423,7 @@ The principles are in `CLAUDE.md` → Testing: integration tests first, behaviou
 - **Portal isolation:** a tenant-A session gets 404 on every tenant-B resource; expired, revoked, tampered or wrong-project tokens → 401; a `read` session can't mutate.
 - **Contract:** a snapshot of the generated OpenAPI document.
 - **Load (k6):** ingest throughput and end-to-end p50/p99, with all endpoints healthy and with one endpoint failing 100%. Record the hardware with the results.
-- **CI (GitHub Actions):** lint, typecheck, unit, integration, build and the contract check on every PR, plus CodeQL and zizmor. The Postgres matrix (15 to 19) and the Node matrix (22, 24, 26) run on `main` and before releases.
+- **CI (GitHub Actions):** format, lint, typecheck, unit, the migration check, knip, build and the integration tests (with the contract snapshot) on every PR, plus CodeQL and zizmor. The Postgres matrix (15 to 19) runs on `main`, weekly and on demand. Until the published packages are built (M6), CI runs on Node 26 only. The Node matrix (22, 24, 26) then tests the built packages.
 
 ---
 

@@ -322,6 +322,44 @@ Where the build differs from §6, and why:
   - **Spec §10:** a CLI subsection covering commands, output, exit codes, errors and flags.
   - **CLAUDE.md:** the commands list (`pnpm sendhook`, `pnpm db:migrate`).
 
+## Step 9 notes (2026-12-01)
+
+- **Files:**
+  - `.github/workflows/ci.yml` (jobs `check`, `integration`, `postgres`), `codeql.yml` and `zizmor.yml`.
+  - `.github/actions/setup/action.yml`: a composite action with pnpm, Node from `.nvmrc` with the pnpm store cached, and a frozen install. The pins live there once.
+  - `.github/dependabot.yml` and `.github/pull_request_template.md` (the definition of done, plus "`docs/state.md` is current").
+- **Node 26 only (the author's decision, 2026-12-01).** The repo requires Node ≥ 26.13 (`engineStrict`), and nothing is built for publishing yet. The 22/24/26 matrix arrives with the tsdown builds (M6) and tests those builds. CLAUDE.md's stack row and spec §11 now say so.
+- **Pins:** each action is pinned to its **commit** SHA, resolved with `git ls-remote` (`refs/tags/<tag>^{}`).
+  - pnpm/action-setup and codeql-action use annotated tags, so the plain tag listing showed the tag-object SHA. That doesn't work as a pin.
+  - Versions: checkout v7.0.1, setup-node v7.1.0, pnpm/action-setup v6.1.1, codeql-action v4.39.5 and zizmor-action v0.9.2. Each release was at least 6 days old.
+  - zizmor itself is pinned to 1.33.1, because the action defaults to `latest`.
+- **`$/.github/actions/setup`:** GitHub's self-repository syntax (changelog 2026-07-30), suggested by zizmor's `self-repository` audit.
+  - Unlike `./…`, it resolves to the repository at the running commit, so a file written by an earlier step can't stand in for the action. It also counts as pinned under the "require actions pinned to SHAs" policy in the manual settings.
+  - actionlint 1.7.12, the newest release (March 2026), doesn't know the syntax yet. If actionlint ever joins CI, it needs a release that does.
+- **Changes to §8's plan:**
+  - **Dependabot cooldown is 7 days, not 3** (zizmor's `dependabot-cooldown` minimum). Security updates aren't subject to it.
+  - **Dependabot ecosystems:** `docker-compose` for `/deploy` (no Dockerfile exists yet).
+  - **Dependabot groups:** `fastify`, `drizzle`, `vitest`, `testcontainers`, `oxlint` and `types`, with no catch-all.
+  - **Dependabot ignores:** major bumps of `@types/node` (kept at the Node 22 floor) and of the dev `postgres` image.
+  - **zizmor fails the job** (`advanced-security: false`, with annotations) instead of uploading SARIF.
+  - **CodeQL** uses `build-mode: none` and `security-extended` queries.
+  - **The Postgres matrix job** is named `postgres`, runs on push to `main`, weekly and `workflow_dispatch`, and sets `SENDHOOK_TEST_PG_IMAGE=postgres:<major>`.
+  - **`TURBO_TELEMETRY_DISABLED=1`** in CI, as step 1 promised.
+- **knip** (the author approved it: 6.49.0, ISC, no install scripts in it or its 11 direct dependencies):
+  - **No `knip.json`.** Its plugins already find every entry (Vitest's projects and global setup, drizzle config, the `main.ts` files and scripts named in package.json).
+  - **Findings, all fixed:** an unused direct `testcontainers` dependency in `packages/testing` (it comes with `@testcontainers/postgresql`; removed from the catalog too), and five exports nothing imported (`serializeError`, `exitCodes`, `maxPageSize`, `defaultPageSize`, `tenantExternalId`).
+  - **Default mode.** `--include-entry-exports` was tried and rejected: it flags the exported types that appear in exported signatures (`TenantChanges` and the like), which callers need.
+  - **D9 resolved:** `fastify-plugin` wasn't needed (step 7), `pino-pretty` is deferred, and `knip` is added.
+- **Validated locally, since there's no remote yet:**
+  - zizmor 1.33.1 (offline, pedantic persona) reports no findings. Offline skips the impostor-commit check, which the `ls-remote` resolution covers.
+  - actionlint passed before the switch to `$/`. Its only complaint since is the syntax it predates.
+  - Locally, everything `ci.yml` runs passes: `pnpm check` (143 unit tests), `db:check`, knip, build (no tasks yet) and 83 integration tests.
+  - The tools were run with the author's OK. The actionlint image was removed afterwards; uvx keeps zizmor in `~/.cache/uv`.
+- **Not verified yet:** the first real CI run. It needs the GitHub repository, which is set up in step 11's manual settings.
+- **Docs updated in this step:**
+  - **CLAUDE.md:** the Node row, the approved list (`knip`), the commands (`pnpm knip`), and the CI and Dependabot rules (`$/`, zizmor fails, 7-day cooldown).
+  - **Spec §11:** the CI line.
+
 ---
 
 ## 1. Decisions to confirm
@@ -780,7 +818,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 6 | ✅ **Done; see "Step 6 notes".** **services** in `packages/sendhook`, plus scoped data access (`forProject` / `forTenant`), repositories and keyset pagination in `packages/db` | covered by steps 7–8 | `feat(sendhook): management services` |
 | 7 | ✅ **Done; see "Step 7 notes".** **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | ✅ **Done; see "Step 8 notes".** **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
-| 9 | **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
+| 9 | ✅ **Done; see "Step 9 notes".** **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
 | 10 | **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
 | 11 | **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |
 

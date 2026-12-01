@@ -16,7 +16,6 @@
   "dependencies": {
     "@testcontainers/postgresql": "catalog:",
     "pg": "catalog:",
-    "testcontainers": "catalog:",
     "vitest": "catalog:"
   },
   "devDependencies": {

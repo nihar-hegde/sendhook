@@ -84,8 +84,8 @@ export function idParam<P extends IdPrefix>(prefix: P, description: string) {
     .meta({ description, example: `${prefix}_01JD8X3Z4N5P6Q7R8S9T0V1W2X` });
 }
 
-export const maxPageSize = 200;
-export const defaultPageSize = 50;
+const maxPageSize = 200;
+const defaultPageSize = 50;
 
 /** `?limit=&cursor=` on every list route. The cursor is opaque to clients. */
 export const paginationQuerySchema = z.strictObject({

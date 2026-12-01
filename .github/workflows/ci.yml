@@ -1,0 +1,90 @@
+# The gate for every change (CLAUDE.md → CI and release): format, lint, typecheck, unit
+# tests, the migration check, unused-code check and build, then the integration tests
+# against real Postgres. Branch protection requires the `check` and `integration` jobs.
+#
+# `$/…` is GitHub's self-repository syntax (July 2026) for this repo's own actions. Unlike
+# `./…` it can't pick up files an earlier step wrote, and it counts as pinned under the
+# "require actions pinned to a full SHA" policy.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    # Mondays 06:00 UTC: the Postgres matrix, and a check that nothing outside the repo
+    # (a runner image, a Postgres patch release) broke the build.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+# No token permissions by default. Each job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new push to a pull request supersedes its running checks. Runs on main finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - name: Embedded migrations are up to date
+        run: pnpm db:check
+      - name: No unused files, exports or dependencies
+        run: pnpm knip
+      - run: pnpm build
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      # Testcontainers starts Postgres in the runner's Docker. This includes the
+      # guarantee tests and the OpenAPI contract snapshot.
+      - run: pnpm test:integration
+
+  # Every supported Postgres major (spec §4: 15 to 19). It runs on main, weekly and on
+  # demand, not on every pull request. Node is 26 only until the published packages are
+  # built (M6); then the 22/24/26 matrix tests those builds.
+  postgres:
+    name: integration (Postgres ${{ matrix.postgres }})
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "16", "17", "18", "19"]
+    env:
+      SENDHOOK_TEST_PG_IMAGE: postgres:${{ matrix.postgres }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - run: pnpm test:integration

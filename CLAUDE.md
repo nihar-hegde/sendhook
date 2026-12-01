@@ -31,7 +31,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 
 | Area | Choice |
 | --- | --- |
-| Runtime | Node 26 LTS for dev and the Docker image. Published packages support Node ≥ 22.12 (CI on 22, 24, 26). |
+| Runtime | Node 26 LTS for dev and the Docker image. Published packages support Node ≥ 22.12. CI runs on Node 26; the 22/24/26 matrix arrives with the published builds (M6) and tests those builds. |
 | Language | TypeScript 7 (native `tsc`), strict, ESM only |
 | HTTP server | Fastify 5 · Zod 4 through `fastify-type-provider-zod` · `@fastify/swagger` (OpenAPI at `/docs`) |
 | Database | Postgres (Compose: 18; supported: 15 to 19) · `pg` (node-postgres) · Drizzle ORM 0.45.x · every table in the `sendhook` schema |
@@ -45,7 +45,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 | Quality | Oxlint (type-aware) · Prettier · Vitest 5 · Testcontainers (+ Toxiproxy module) · fast-check · k6 |
 | CI | GitHub Actions · CodeQL · zizmor · Dependabot |
 
-**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
+**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); `knip` (dev, finds unused files, exports and dependencies); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
 
 ## Commands
 
@@ -61,6 +61,7 @@ pnpm test:integration   # real Postgres via Testcontainers; Docker must be runni
 pnpm lint               # oxlint --type-aware
 pnpm format             # prettier --write (code, JSON, YAML; not Markdown)
 pnpm format:check
+pnpm knip               # unused files, exports and dependencies (runs in CI)
 pnpm typecheck          # tsc --noEmit for root configs, then every package via Turborepo
 pnpm build              # turbo run build
 pnpm db:generate        # drizzle-kit: SQL migration from schema changes, then embed it
@@ -224,8 +225,8 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 
 ## CI and release
 
-- Every PR runs: install (frozen lockfile) → lint → typecheck → unit → integration → build → OpenAPI contract check. CodeQL and zizmor run alongside.
-- Workflows set `permissions: {}` at the top and grant per job. Every action, including `actions/*`, is pinned to a full commit SHA (Dependabot keeps them current). Check out with `persist-credentials: false`. Never use `pull_request_target`, and never expose secrets to PR workflows.
-- Dependabot covers npm and github-actions, with a cooldown of at least 1 day so its PRs pass pnpm's release-age gate.
+- Every PR runs (`.github/workflows/ci.yml`): install (frozen lockfile) → format check → lint → typecheck → unit → `db:check` → knip → build, and the integration tests, which include the OpenAPI contract snapshot. CodeQL and zizmor run alongside. The Postgres 15–19 matrix runs on `main`, weekly and on demand.
+- Workflows set `permissions: {}` at the top and grant per job. Every action, including `actions/*`, is pinned to a full commit SHA (Dependabot keeps them current), and this repo's own actions are referenced as `$/…` (GitHub's self-repository syntax), never `./…`. zizmor's findings fail the build. Check out with `persist-credentials: false`. Never use `pull_request_target`, and never expose secrets to PR workflows.
+- Dependabot covers npm, github-actions and the Compose file, with a 7-day cooldown (security updates aren't delayed) and explicit groups, never a catch-all.
 - Release: Changesets on `main`, then publish through npm trusted publishing (OIDC, provenance on) from a protected `release` environment that needs the author's approval. No long-lived npm tokens.
 - The Docker image is built in CI, multi-arch, tagged with the version, and runs as non-root.

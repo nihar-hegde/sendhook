@@ -5,7 +5,7 @@ import { isoDateTime, listOf, storableString } from "./common.ts";
 // A tenant is addressed by the operator's own ID for that customer (`cus_123`), so the
 // API's `id` is the external ID. Sendhook's internal `ten_` ID never leaves the server.
 
-export const tenantExternalId = z
+const tenantExternalId = z
   .string()
   .regex(
     tenantExternalIdPattern,

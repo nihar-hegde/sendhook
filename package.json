@@ -13,6 +13,7 @@
     "dev": "docker compose -f deploy/docker-compose.yml up --detach --wait && pnpm --filter @sendhook/server dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "knip": "knip",
     "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives",
     "typecheck": "tsc --noEmit -p . && turbo run typecheck",
     "test": "vitest run",
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@changesets/cli": "catalog:",
     "@types/node": "catalog:",
+    "knip": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "prettier": "catalog:",

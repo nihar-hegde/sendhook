@@ -1,0 +1,21 @@
+# The setup every CI job shares, after checkout: pnpm (the version in package.json's
+# `packageManager`), Node from .nvmrc with the pnpm store cached, and a frozen install.
+# The action pins live here once instead of in every job.
+name: Setup
+description: Install pnpm, Node and the workspace's dependencies.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    # The lockfile must already match package.json, and pnpm's supply-chain gates
+    # (release age, trust policy, reviewed install scripts) apply in CI too.
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

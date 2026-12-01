@@ -7,7 +7,7 @@ import { describeError } from "./describe-error.ts";
 import type { Io } from "./output.ts";
 import { parseCommand, usage } from "./parse-command.ts";
 
-export const exitCodes = { ok: 0, failed: 1, usage: 2 } as const;
+const exitCodes = { ok: 0, failed: 1, usage: 2 } as const;
 export type ExitCode = (typeof exitCodes)[keyof typeof exitCodes];
 
 /**
