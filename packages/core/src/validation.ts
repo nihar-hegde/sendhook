@@ -3,7 +3,11 @@ import { BlockList, isIP } from "node:net";
 /**
  * Address ranges Sendhook never delivers to (spec §8, SSRF guard): private, loopback,
  * link-local, shared, documentation, benchmarking, multicast and reserved space, plus
- * the IPv6 forms that can carry an IPv4 address (NAT64, 6to4, Teredo).
+ * the IPv6 forms that can carry an IPv4 address (IPv4-translated, NAT64, 6to4, Teredo).
+ *
+ * The list covers every block the IANA IPv4 and IPv6 special-purpose address registries
+ * mark as not globally reachable (cross-checked 2026-12-06), and a few more that no
+ * receiver can legitimately live in. When IANA adds a block, add it here and to spec §8.
  *
  * IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) need no range of their own: `BlockList`
  * checks them against the IPv4 rules. Adding `::ffff:0:0/96` would be wrong, because
@@ -22,6 +26,7 @@ const blockedRanges: readonly (readonly [
   ["172.16.0.0", 12, "ipv4"], // private
   ["192.0.0.0", 24, "ipv4"], // IETF protocol assignments
   ["192.0.2.0", 24, "ipv4"], // documentation (TEST-NET-1)
+  ["192.88.99.0", 24, "ipv4"], // deprecated 6to4 relay anycast
   ["192.168.0.0", 16, "ipv4"], // private
   ["198.18.0.0", 15, "ipv4"], // benchmarking
   ["198.51.100.0", 24, "ipv4"], // documentation (TEST-NET-2)
@@ -29,12 +34,18 @@ const blockedRanges: readonly (readonly [
   ["224.0.0.0", 4, "ipv4"], // multicast
   ["240.0.0.0", 4, "ipv4"], // reserved, including broadcast 255.255.255.255
   ["::", 96, "ipv6"], // unspecified, loopback and deprecated IPv4-compatible addresses
+  ["::ffff:0:0:0", 96, "ipv6"], // IPv4-translated (SIIT): `::ffff:0:a.b.c.d`
   ["64:ff9b::", 96, "ipv6"], // NAT64
   ["64:ff9b:1::", 48, "ipv6"], // local-use NAT64
   ["100::", 64, "ipv6"], // discard-only
-  ["2001::", 32, "ipv6"], // Teredo
+  ["100:0:0:1::", 64, "ipv6"], // dummy prefix
+  // IETF protocol assignments: Teredo (2001::/32), benchmarking (2001:2::/48), ORCHID
+  // and the rest. A few anycast services in here are public, but none is a receiver.
+  ["2001::", 23, "ipv6"],
   ["2001:db8::", 32, "ipv6"], // documentation
   ["2002::", 16, "ipv6"], // 6to4
+  ["3fff::", 20, "ipv6"], // documentation
+  ["5f00::", 16, "ipv6"], // segment routing (SRv6) SIDs
   ["fc00::", 7, "ipv6"], // unique local, including AWS metadata fd00:ec2::254
   ["fe80::", 10, "ipv6"], // link-local
   ["fec0::", 10, "ipv6"], // deprecated site-local

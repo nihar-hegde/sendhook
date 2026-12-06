@@ -12,6 +12,7 @@ import {
   type ProjectScope,
   type TenantRow,
 } from "@sendhook/db";
+import type { AuditSink } from "../audit.ts";
 import type { Caller } from "../caller.ts";
 
 // In the API a tenant's `id` is the operator's own ID for that customer (`cus_123`), so
@@ -30,11 +31,18 @@ export interface TenantService {
     tenantId: string,
     body: UpdateTenantBody,
   ): Promise<Tenant>;
-  /** Also deletes the tenant's endpoints, messages, deliveries and portal sessions. */
+  /**
+   * Also deletes the tenant's endpoints, messages, deliveries and portal sessions. It is
+   * recorded in the audit log as one `tenant.delete` event that stands for the endpoints
+   * deleted with it.
+   */
   delete(caller: Caller, tenantId: string): Promise<void>;
 }
 
-export function createTenantService(db: Database): TenantService {
+export function createTenantService(
+  db: Database,
+  audit: AuditSink,
+): TenantService {
   return {
     async upsert(caller, body) {
       const { row, created } = await forProject(
@@ -75,12 +83,19 @@ export function createTenantService(db: Database): TenantService {
     },
 
     async delete(caller, tenantId) {
-      const deleted = await forProject(db, caller.projectId).tenants.delete(
+      const deletedId = await forProject(db, caller.projectId).tenants.delete(
         tenantId,
       );
-      if (!deleted) {
+      if (deletedId === undefined) {
         throw tenantNotFound();
       }
+      audit({
+        action: "tenant.delete",
+        actor: caller.actor,
+        projectId: caller.projectId,
+        targetId: deletedId,
+        externalId: tenantId,
+      });
     },
   };
 }
