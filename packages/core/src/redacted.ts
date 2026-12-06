@@ -26,7 +26,12 @@ export class Redacted<T> {
     return placeholder;
   }
 
-  [inspectSymbol](): string {
-    return placeholder;
+  // Node calls the method under this symbol for `util.inspect` and `console.log`. It is
+  // defined here, not written as `[inspectSymbol]() {}`, because isolated declarations
+  // (ADR 0018) can't describe a computed method name.
+  static {
+    Object.defineProperty(this.prototype, inspectSymbol, {
+      value: (): string => placeholder,
+    });
   }
 }

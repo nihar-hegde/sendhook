@@ -132,7 +132,8 @@ function isPrivateHost(hostname: string): boolean {
 
 /** `invoice.paid`: lowercase dotted segments, each starting with a letter. At most 128 characters. */
 export const maxEventTypeNameLength = 128;
-export const eventTypeNamePattern = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+export const eventTypeNamePattern: RegExp =
+  /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 
 export function isEventTypeName(value: string): boolean {
   return (
@@ -146,7 +147,7 @@ export function isEventTypeName(value: string): boolean {
  * letter or digit, at most 63 characters. The database's `projects_slug_check` constraint
  * is built from this same pattern.
  */
-export const projectSlugPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const projectSlugPattern: RegExp = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export function isProjectSlug(value: string): boolean {
   return projectSlugPattern.test(value);
@@ -157,7 +158,8 @@ export function isProjectSlug(value: string): boolean {
  * restricted to URL-safe characters and must start with a letter or digit. At most 256
  * characters.
  */
-export const tenantExternalIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+export const tenantExternalIdPattern: RegExp =
+  /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
 export function isTenantExternalId(value: string): boolean {
   return tenantExternalIdPattern.test(value);

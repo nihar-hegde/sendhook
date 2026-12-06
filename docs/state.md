@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-06. Milestone 2 is under way on the branch `m2/happy-path`: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, step 0 is committed, and step 1 (schema) is done in the working tree and waits for the author to approve its commit
+- Last updated: 2026-12-06. Milestone 2 is under way on the branch `m2/happy-path`: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, steps 0 and 1 are committed (step 1 is `0e84194`), and step 2 (core) is done in the working tree and waits for the author to approve its commit
 
 ## Where we are
 
@@ -17,8 +17,10 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - **`tenant.delete` audit action.** Deleting a tenant emits one audit event after the delete. `targetId` is the internal `ten_` ID and the new optional `externalId` is the operator's own ID (`cus_123`), because the `ten_` ID never appears in the API and can't be looked up after a delete. `tenants.delete` in `packages/db` now returns the deleted ID instead of a boolean. CLAUDE.md's audit list and spec §12 say so.
   - **Core purity lint.** The `packages/core/**` override in `.oxlintrc.json` now also bans `node:tls` and `node:dgram`, allows only `BlockList` and `isIP` from `node:net` (`allowImportNames`), and bans the globals `fetch`, `WebSocket`, `EventSource`, `setTimeout`, `setInterval` and `setImmediate`. Each was proved with a probe file, then the probe was deleted.
   - **SSRF ranges.** Cross-checked against the IANA IPv4 and IPv6 special-purpose registries. Added `192.88.99.0/24`, `::ffff:0:0:0/96` (IPv4-translated; not in the registry, added because it carries an IPv4 address), `100:0:0:1::/64`, `3fff::/20`, `5f00::/16`, and widened `2001::/32` to `2001::/23`. Spec §8 lists them.
-- **Next:** the author approves the step 1 commit, `feat(db): payload as text and a project on deliveries`. After that, step 2 (core). The author approves each commit and each next step.
-- **M2 step 1, uncommitted in the working tree:** migration `0002_payload_text_delivery_project`, the two schema files, the embedded migrations, one new schema test, and one line in `packages/cli/src/cli.int.test.ts` (it now matches `/Applied \d+ migrations/` instead of a fixed count, the author's choice). The code now matches spec §4 (`messages.payload` is `text`; `deliveries` has `project_id`). `pnpm check`, `pnpm db:check`, `pnpm knip` and `pnpm test:integration` (85 tests) all pass. Details: the plan's §9, "Step 1 notes".
+- **Next:** the author approves the step 2 commit, `feat(core): signing, payload serialization and delivery outcomes`. After that, step 3 (the test kit: mock receiver and `waitFor`).
+- **M2 step 2, uncommitted in the working tree:** new core modules (`signing.ts`, `payload.ts`, `json-source.ts`, `delivery-outcome.ts`) with their tests, the attempt error codes, `isolatedDeclarations` on in core, and doc edits in spec §7 and §8 and in `CLAUDE.md`. `pnpm check` (224 unit tests), `pnpm knip` and `pnpm test:integration` (85) pass. Details: the plan's §9, "Step 2 notes".
+- **Two choices in step 2 the author should confirm with the commit:** the body's `timestamp` is written with milliseconds (the spec's example showed whole seconds), and the signing unit test uses one known-answer vector, because the official JavaScript library's tests and the spec's example hold no fixed vector with a stated secret. The author approves each commit and each next step.
+- **M2 step 1, committed as `0e84194` (not pushed):** migration `0002_payload_text_delivery_project`, the two schema files, the embedded migrations, one new schema test, and one line in `packages/cli/src/cli.int.test.ts` (it now matches `/Applied \d+ migrations/` instead of a fixed count, the author's choice). The code now matches spec §4 (`messages.payload` is `text`; `deliveries` has `project_id`). `pnpm check`, `pnpm db:check`, `pnpm knip` and `pnpm test:integration` (85 tests) all pass. Details: the plan's §9, "Step 1 notes".
 
 ## How we work
 
@@ -68,6 +70,7 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - The evidence (the declaration spike, the npm facts) was gathered in the session scratchpad and isn't kept. Its results are in ADRs 0017 and 0018.
 - **Plan-level decisions** (the failure rule, attempt numbering, engine operations, paused endpoints and more) are D1 to D10 in the M2 plan's §2. The author confirmed all ten on 2026-12-06. D5 and D6 change `CLAUDE.md`, in steps 8 and 6.
 - **Carry into the step that lands tests 9 and 11:** in step 1's bug round, leaving `payload` as `jsonb` was caught by nothing. Repeat that injection there and confirm the end-to-end tests fail.
+- **For step 3 (the test kit):** `catchError` is copied in three core test files (`secret-box`, `signing`, `payload`). Give it one home there.
 - **Still open for M3:** disabled endpoints' pending deliveries, and the maximum delivery age (both spec §15).
 - **SSRF, IPv6 allow-list:** only `2000::/3` is global unicast, so allowing just that (minus the blocked ranges inside it) would fail closed when IANA carves out a new block, as it did with `5f00::/16`. It needs a second `BlockList` per family, because an IPv6 rule that contains `::ffff:0:0/96` also matches every IPv4 address. Decide in M2's step 7 (the sender).
 - **Later (M4/M5):** set Fastify's `trustProxy` before the per-IP login rate limit. Give `/docs` (Swagger UI) a CSP. In the CLI's `run.ts`, an error from `pool.end()` can hide the original error.

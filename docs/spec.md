@@ -216,15 +216,16 @@ POST <endpoint url>
 content-type: application/json
 user-agent: Sendhook/<version>
 webhook-id: msg_01J…            (same across retries of one message → the dedupe key)
-webhook-timestamp: 1764400000   (unix seconds)
+webhook-timestamp: 1764400000   (unix seconds, when this try is made)
 webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timestamp}.{body}")>
 
-{"type":"invoice.paid","timestamp":"2026-11-29T08:00:00Z","data":{…}}
+{"type":"invoice.paid","timestamp":"2026-11-29T08:00:00.000Z","data":{…}}
 ```
 
 - Secret format: `whsec_<base64 of 24 random bytes>`; the bytes after the prefix are the HMAC key.
 - During secret rotation, send two signatures separated by a space (`v1,old v1,new`).
-- Tests use the official Standard Webhooks test vectors and verify with their published libraries.
+- Tests check a known-answer vector, and verify our signatures with the official Standard Webhooks library.
+- The body's `timestamp` is when the event was accepted, in UTC with milliseconds (`Date.toISOString()`), and is the same on every retry. `webhook-timestamp` is when the try is made, so it and the signature differ between retries.
 - The body is the stored payload text spliced in as `data`. It's never re-parsed, so it's byte-identical on every retry of a message, and numbers keep the spelling the operator sent (ADR 0013).
 
 ---
@@ -250,6 +251,8 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 | 429 | retry at `max(Retry-After, next backoff step)` |
 | other status, timeout, DNS, TLS, connection error | retry |
 | SSRF-blocked | `failed`, no retry; error_code `ssrf_blocked` |
+
+   A try that got no response records why in `attempts.error_code`: `ssrf_blocked`, `timeout` (the connect or total limit), `dns_error`, `tls_error`, or `connection_error` (anything else before a full response: refused, reset, malformed).
 
 7. **Retry or dead.** Delays after each attempt: 5 s, 30 s, 2 min, 10 min, 30 min, 2 h, 7 h, so 8 attempts over at most about 9 h 43 min. **Equal jitter:** the actual delay is random between 50% and 100% of the step, which spreads load but never retries instantly. After the 8th failure the delivery is `dead`.
 8. **Replay.** Set the delivery back to `pending`, reset `next_attempt_at`, keep its attempts, and keep counting attempt numbers from where they were.

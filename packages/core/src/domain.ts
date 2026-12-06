@@ -28,3 +28,20 @@ export type JsonValue =
   | null
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
+
+/**
+ * Why a try got no response. Stored in `attempts.error_code`.
+ * - `ssrf_blocked`: the URL resolved to a blocked address, so nothing was sent.
+ * - `timeout`: the connect or total time limit passed.
+ * - `dns_error`: the name didn't resolve.
+ * - `tls_error`: the TLS handshake failed.
+ * - `connection_error`: any other failure before a full response (refused, reset, malformed).
+ */
+export const attemptErrorCodes = [
+  "ssrf_blocked",
+  "timeout",
+  "dns_error",
+  "tls_error",
+  "connection_error",
+] as const;
+export type AttemptErrorCode = (typeof attemptErrorCodes)[number];

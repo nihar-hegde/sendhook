@@ -9,6 +9,10 @@
  *
  * Codes are part of the public API contract (CLAUDE.md → Contracts): rename or remove
  * one only in a major version. Add codes here when the first code path needs them.
+ *
+ * There is no `satisfies Record<string, number>` here, because isolated declarations
+ * (ADR 0018) can't describe it. `SendhookError.status` is typed `number` and is assigned
+ * from this object, so a value that isn't a number still fails to compile.
  */
 export const errorCodes = {
   validation_failed: 400,
@@ -33,7 +37,7 @@ export const errorCodes = {
   decryption_failed: 500,
   migration_checksum_mismatch: 500,
   migration_failed: 500,
-} as const satisfies Record<string, number>;
+} as const;
 
 export type ErrorCode = keyof typeof errorCodes;
 
@@ -87,8 +91,10 @@ export interface ValidationIssue {
  */
 export function validationFailed(
   issues: readonly ValidationIssue[],
+  cause?: unknown,
 ): SendhookError {
   return new SendhookError("validation_failed", "The request is invalid.", {
     details: { issues },
+    cause,
   });
 }
