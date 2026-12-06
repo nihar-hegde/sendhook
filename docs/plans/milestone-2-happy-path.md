@@ -1,0 +1,248 @@
+# Milestone 2 plan: Happy path
+
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Step 0 is done; step 1 is in progress.
+- Date: 2026-12-06
+- Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
+
+**Goal.** An event handed to Sendhook is saved, queued, signed and delivered to the right customer's endpoints, and every try is recorded. One try per delivery; retries come in milestone 3.
+
+**Done when.**
+1. CI is green on GitHub.
+2. On a fresh clone, `pnpm install && pnpm check && pnpm test` passes.
+3. This works by hand (with `SENDHOOK_ALLOW_PRIVATE_URLS=true` in `.env`, because the receiver is on localhost):
+   ```bash
+   pnpm dev                                  # Postgres + the server (API and worker)
+   pnpm mock-receiver                        # a receiver on localhost:4000 that prints what it gets
+   KEY=$(pnpm --silent sendhook init)
+   curl -X POST localhost:8080/v1/tenants -H "authorization: Bearer $KEY" \
+        -H "content-type: application/json" -d '{"id":"cus_123"}'
+   curl -X POST localhost:8080/v1/tenants/cus_123/endpoints -H "authorization: Bearer $KEY" \
+        -H "content-type: application/json" -d '{"url":"http://localhost:4000/hooks"}'
+   curl -X POST localhost:8080/v1/events -H "authorization: Bearer $KEY" \
+        -H "content-type: application/json" \
+        -d '{"tenantId":"cus_123","eventType":"invoice.paid","payload":{"invoiceId":"inv_9"}}'
+   ```
+   The receiver prints a signed request, and `GET /v1/events/msg_…` shows the delivery as `succeeded`.
+
+---
+
+## 1. What this milestone does, in plain words
+
+1. **Your app sends an event**, over HTTP (`POST /v1/events`) or with `sendhook.send(…)` inside a Node app.
+2. **Ingest saves it.** Sendhook finds that customer's active endpoints that want this event type, then saves the message and one delivery per endpoint, all together or not at all.
+3. **The deliveries wait in the queue**, which is the `deliveries` table itself.
+4. **A worker takes one** and locks it, so no other worker sends the same one.
+5. **The worker checks the address is safe.** It refuses anything that resolves to a private or internal address.
+6. **The worker signs and sends**, with a 3 second connect limit and a 10 second total limit.
+7. **The result is recorded**: one attempt row per try, and the delivery is marked.
+
+Words used below: a **tenant** is one of the operator's customers; an **endpoint** is a URL of theirs; a **message** is one event; a **delivery** is one message going to one endpoint; an **attempt** is one HTTP try.
+
+---
+
+## 2. Decisions to confirm
+
+All ten were confirmed by the author on 2026-12-06. D5 and D6 change a rule in `CLAUDE.md`; that edit lands with the step that builds each one (steps 8 and 6).
+
+| # | Decision | Recommendation | Why |
+| --- | --- | --- | --- |
+| D1 | Which read routes are in M2 | `GET /v1/events/:id` and `GET /v1/deliveries/:id`. Lists wait for M3 and M4. | Without one read route you can't see by hand that a delivery worked. Lists need indexes we add when they arrive (ADR 0016). |
+| D2 | What happens when a send fails | Use the final outcome table with a budget of one attempt: 2xx is `succeeded`; SSRF-blocked and 410 are `failed`; anything else is `dead` at once. | The statuses mean what they will always mean. M3 only raises the budget to 8 and adds waiting between tries. |
+| D3 | `idempotencyKey` on `POST /v1/events` | Not accepted until M3. | The roadmap puts idempotency in M3. Accepting the field without honouring it would be a silent lie. |
+| D4 | Must an event type be in the catalog before it can be sent? | No. Only the name's format is checked. | The spec calls it a catalog, for the portal to show. Requiring it would break sends whenever a team forgets to register a new type. |
+| D5 | The worker reads and writes deliveries across all tenants | Name a third kind of unscoped data access in `CLAUDE.md`: **engine operations** (claim, load for sending, record), in one module of `packages/db`, used only by the worker. | Today the rule lists only `ensureProject` and `lookupApiKey`. The worker can't be scoped to one tenant, so the rule has to say so openly and keep the exception small. |
+| D6 | `packages/queue` needs the `deliveries` table | Allow `queue` to import `db`. The direction becomes `core` ← `config`, `contracts`, `db` ← `queue` ← `sendhook`. | The Postgres queue *is* that table. The alternative is to repeat table and column names as strings in a second package. |
+| D7 | How attempts are numbered | The delivery row is the counter. Recording takes `attempt_count + 1` while holding that row's lock. A worker that lost its lease still records its attempt and bumps the counter, but changes nothing else. | Two workers can't write the same number, and every request that really reached a receiver is on record. |
+| D8 | A delivery whose endpoint was paused after the event was accepted | Push it back 60 seconds without counting an attempt. Until M3 decides otherwise, a `disabled` endpoint is treated the same. | The spec says it stays pending. Nothing disables an endpoint before M3, so that branch only needs to be safe. |
+| D9 | Where the mock receiver lives | The receiver is code in `packages/testing`. `apps/mock-receiver` is a few lines that start it. | Apps may not import each other, and the server's tests need the receiver. |
+| D10 | How the server and CLI reach the engine | `packages/sendhook` gets a second entry point, `sendhook/internals`, for this repo's apps. The main entry point becomes the public API only. | The public API is a contract (ADR 0018). The server needs more than the public API offers, and that shouldn't leak into it. `internals` is left out of the published package when the build arrives (M6). |
+
+---
+
+## 3. In and out
+
+**In milestone 2**
+- Schema changes from ADRs 0013 and 0016.
+- Signing, payload serialization, the outcome table, in `packages/core`.
+- `POST /v1/events`, `GET /v1/events/:id`, `GET /v1/deliveries/:id`.
+- `packages/queue`: the `Queue` interface and `PostgresQueue`, woken by LISTEN/NOTIFY with polling as the fallback.
+- The sender: undici with the SSRF-checking, address-pinning DNS lookup.
+- The worker, in-process (`SENDHOOK_ROLE=all` or `worker`) and as `sendhook worker`.
+- The library: `new Sendhook(…)`, `send`, `{ tx }` with `fromDrizzle`, `fromKysely` and `fromPostgresJs`.
+- The mock receiver and `waitFor`.
+
+**Not in milestone 2**
+- **M3:** retries and backoff, replay, idempotency keys, 429 and `Retry-After`, disabling an endpoint on 410, the circuit breaker, per-endpoint limits, retention, the scheduler, the full shutdown deadline, the chaos tests.
+- **M4 and M5:** the dashboard, lists of events and deliveries, the portal, rate limits.
+- **M6:** metrics, the tsdown build, the Node 22/24/26 matrix, `fromPrisma`.
+- **Later:** `POST /v1/endpoints/:id/test`, secret rotation, Redis.
+
+---
+
+## 4. Design
+
+### 4.1 Rules for this milestone's code
+The author asked for code that is clean, readable and free of repetition. Concretely:
+- **One ingest path.** `send()` always runs its statements through a `SqlExecutor`. Without `{ tx }`, Sendhook opens its own transaction and wraps it as an executor. There is no second copy of the SQL.
+- **One queue test suite**, written against the `Queue` interface, so the Redis backend reuses it in M7.
+- **One place for each helper.** The mock receiver and `waitFor` live in `packages/testing`. Test factories (`createTenant`, `createEndpoint`, `sendEvent`) are small functions, not shared fixtures.
+- **Expected failures are values.** A 500, a timeout or a blocked address comes back as a result, never as an exception.
+- **Small modules.** One concept per file, named for what it is. Comments say why.
+
+### 4.2 Schema (ADRs 0013 and 0016)
+Migration `0002`:
+- `messages.payload` changes from `jsonb` to `text`.
+- `deliveries` gains `project_id text not null` and a foreign key `(project_id, tenant_id)` → `tenants (project_id, id)`, cascading on delete.
+
+No database has delivery rows yet, because nothing creates them before this milestone, so the new column needs no backfill.
+
+### 4.3 `packages/core`
+| File | Holds |
+| --- | --- |
+| `signing.ts` | Standard Webhooks v1: parse a `whsec_` secret, sign `{id}.{timestamp}.{body}` with HMAC-SHA256. |
+| `payload.ts` | `serializePayload(value)` for the library; `serializeRequestPayload(rawBody)` for REST, which keeps every number as written (ADR 0013); `buildWebhookBody(…)`, which splices the stored text in as `data`. |
+| `delivery-outcome.ts` | The outcome table from spec §8: what a response or a network error means for the delivery. Pure, and takes the attempt budget as a parameter. |
+| `domain.ts` | Adds the attempt error codes: `ssrf_blocked` from the spec, plus `timeout`, `dns_error`, `tls_error` and `connection_error` (names proposed here). A redirect needs none: it is recorded by its 3xx status. |
+
+`core` also turns on `isolatedDeclarations` and fixes the five errors that reports (ADR 0018).
+
+### 4.4 Ingest
+- **`SqlExecutor`** is the interface from spec §5: `query(text, params)` returning rows.
+- **The statements live in `packages/db`**, built with Drizzle's query builder, compiled with `toSQL()` and run through the executor. Every one filters on the project. They bind only strings (ADR 0017).
+- **In one transaction:** upsert the tenant, read its matching active endpoints, insert the message, insert one delivery per endpoint, and call `pg_notify`. Rows that come back from the executor are parsed with Zod, because in `{ tx }` mode they come from someone else's driver.
+- **The service** (`packages/sendhook`) validates first: the tenant ID and event type formats, and the payload size against `SENDHOOK_MAX_PAYLOAD_BYTES`.
+- A tenant that doesn't exist yet is created. A tenant with no matching endpoint gets a message and no deliveries, and that isn't an error.
+
+### 4.5 REST
+| Route | Does |
+| --- | --- |
+| `POST /v1/events` | `{tenantId, eventType, payload}` → 202 `{messageId}` |
+| `GET /v1/events/:id` | The message, with each delivery's endpoint, status and attempt count |
+| `GET /v1/deliveries/:id` | The delivery and its attempts |
+
+- `POST /v1/events` also keeps the raw request body, so the payload can be serialized with its numbers intact. Fastify's own JSON parser still runs first, so prototype-poisoning protection is untouched.
+- Attempts are returned only by the scoped delivery read (ADR 0016). There is no attempts repository.
+- A message or delivery in another project is a 404.
+
+### 4.6 Queue (`packages/queue`)
+- The `Queue` interface from spec §8: `enqueue`, `claim`, `ack`, `schedule`, `close`.
+- **`PostgresQueue.claim`** is the `UPDATE … FOR UPDATE SKIP LOCKED` statement from spec §8. It leases rows for 60 seconds and gives each a fresh `lock_token`.
+- **Waking up:** a worker listens on `sendhook_deliveries` over its own connection (`SENDHOOK_DATABASE_DIRECT_URL` when set) and also polls, every 500 ms, backing off to 5 s when idle.
+- The lease length and poll times are options, so tests can shorten them without sleeping.
+
+### 4.7 Sender
+- One undici `Agent`. Its `lookup` resolves the name, checks **every** address with `isBlockedAddress`, and hands the socket only checked addresses, so the address checked is the address connected to.
+- 3 s to connect, 10 s in total, no redirects, at most 4 KB of the response read before the socket is destroyed.
+- It returns a result: a status with headers and body, or one of the error codes. It never throws for those.
+- `SENDHOOK_ALLOW_PRIVATE_URLS=true` turns the address check off, for local development and for tests that deliver to localhost.
+- The DNS resolver is a parameter, so the SSRF tests can fake DNS, which is the one fake `CLAUDE.md` allows there.
+
+### 4.8 Worker
+For each claimed delivery:
+1. **Load** the delivery, its message and its endpoint (an engine operation, D5).
+2. **Pre-flight:** if the endpoint isn't `active`, push the delivery back (D8).
+3. **Build** the body and sign it. The endpoint's secret is decrypted here and never logged.
+4. **Send**, with no database transaction open.
+5. **Record** in one short transaction: update the delivery where `id` and `lock_token` both match, then insert the attempt (D7).
+6. **Decide** the status from the outcome table (D2).
+
+- Concurrency comes from `SENDHOOK_WORKER_CONCURRENCY` (default 20).
+- `stop()` stops claiming and waits for sends in flight. The 15 second deadline and its tests are M3.
+- Log lines carry `messageId`, `deliveryId`, `endpointId` and `tenantId`.
+
+### 4.9 Library
+```ts
+const sendhook = new Sendhook({ databaseUrl, encryptionKeys, project: "default" });
+await sendhook.migrate();
+await sendhook.send({ tenantId: "cus_123", eventType: "invoice.paid", payload });
+await sendhook.send({ … }, { tx: fromDrizzle(tx) });
+const worker = sendhook.startWorker();
+await worker.stop();
+await sendhook.close();
+```
+- Also `tenants`, `endpoints` and `eventTypes`, which call the milestone 1 services.
+- The public types are written by hand, with the compile-time check against the contract types (ADR 0018).
+- Options are parsed with the same Zod schemas as the env vars.
+- The helpers take the caller's transaction by shape and import none of those libraries.
+- `portal` arrives in M5. The package stays `private` until its build exists (M6).
+
+### 4.10 Config and CLI
+- New variables: `SENDHOOK_DATABASE_DIRECT_URL` and `SENDHOOK_WORKER_CONCURRENCY`. `SENDHOOK_ROLE` accepts `worker`, and `all` now means API plus worker.
+- `sendhook worker` runs the worker as its own process. It needs the encryption keys, so it loads more than `DATABASE_URL`.
+- A root script, `pnpm mock-receiver`.
+
+---
+
+## 5. Tests
+
+**Unit (`packages/core`), table-driven**
+1. Signing matches the Standard Webhooks test vectors.
+2. Payload serialization keeps `9007199254740993`, `1.0`, `1e2` and `-0`; refuses a `BigInt`, a cycle and a top-level `undefined`. A fast-check property: parsing the serialized text gives back the value.
+3. The built body parses to `{type, timestamp, data}` and contains the payload text unchanged.
+4. The outcome table, one row per case.
+
+**Integration (real Postgres, the real mock receiver over HTTP)**
+5. An event creates one delivery for each matching active endpoint of **its own tenant** and none for another tenant's, a paused one, or one that filters on a different type.
+6. A tenant with no endpoints: 202, a message, no deliveries. An unknown tenant is created.
+7. A body over the limit is 413. A bad event type name is 400.
+8. Queue suite: two claimers never get the same delivery; an expired lease is claimed again; a delivery that isn't due isn't claimed; a new delivery wakes a waiting worker.
+9. End to end: the receiver gets the request, and its signature verifies with the official Standard Webhooks library. The delivery is `succeeded` with one attempt.
+10. **Guarantee 3:** with two tenants and two receivers, each receiver gets only its own tenant's event.
+11. A large integer in the payload arrives at the receiver unchanged.
+12. A 500 records an attempt with the status and a body cut to 4 KB. A receiver that hangs records a `timeout`. A redirect isn't followed.
+13. SSRF: a name that resolves to a private address is never contacted, and the address checked is the one connected to (DNS rebinding).
+14. A message or delivery from another project is a 404, attempts included.
+15. `send(…, { tx })`: committed means delivered, rolled back means no message and no delivery. Run for a `pg` client, Drizzle, Kysely and postgres.js.
+16. `sendhook worker` starts and delivers one event.
+17. The OpenAPI snapshot, updated on purpose.
+
+Failure tests assert the attempt row, which stays true in M3, and not only the delivery's final status.
+
+---
+
+## 6. Steps
+
+**How each step runs.** The author asked for subagents to do the coding, with Opus as the advisor.
+1. Opus writes the step's brief: the design, the files, the tests to write first.
+2. A Sonnet subagent implements it, tests first. Haiku takes mechanical work: config edits, gathering facts, running checks.
+3. Opus writes the security-critical parts itself or reviews them line by line: signing, payload serialization, the SSRF lookup, the claim statement and tenant scoping in ingest.
+4. Opus reviews the whole diff, runs `pnpm check` and the integration tests, and injects two or three real bugs to prove the tests catch them.
+5. The step's notes go into this file, `docs/state.md` is updated, and the author approves the commit.
+
+| # | Step | Built by | Verify | Commit |
+| --- | --- | --- | --- | --- |
+| 0 | ✅ **Done 2026-12-06.** **Decisions.** ADRs 0013 to 0018 accepted, spec and `CLAUDE.md` updated, this plan | Opus | read-through | `docs: accept the milestone 2 decisions and add its plan` |
+| 1 | **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
+| 2 | **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
+| 3 | **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
+| 4 | **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
+| 5 | **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
+| 6 | **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY, the two config variables; test 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
+| 7 | **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
+| 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role; tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
+| 9 | **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
+| 10 | **CLI and docs.** `sendhook worker`; test 16; spec, `CLAUDE.md` (D5, D6, the layout, the commands) and `docs/state.md` | Sonnet for the CLI; Haiku for the doc sync; Opus reviews | `pnpm check` and `pnpm test` | `feat(cli): worker command` and `docs: record milestone 2` |
+| 11 | **Final check.** A fresh clone, the full suite, the demo from "Done when", a last round of injected bugs | Opus | everything in "Done when" | none |
+
+Steps 3 and 6 don't depend on steps 4 and 5, so their subagents can run at the same time as those, as long as no two touch the same files.
+
+---
+
+## 7. Risks and fallbacks
+
+| Risk | Fallback |
+| --- | --- |
+| JSON source access (ADR 0013) is missing on Node 22, which isn't installed here | It works on Node 24 and 26. If the M6 Node 22 job shows it missing, detect it at startup and either raise the minimum Node version or document that REST payloads round integers above 2^53 there. The author decides. |
+| undici's `lookup` hook doesn't give enough control to pin the address | Step 7 starts with a 30-minute spike. The fallback is to resolve and check first, then connect to the IP with the hostname set for TLS, which ADR 0005 already describes. |
+| The rebinding test needs a public address that is safe to connect to in CI | Make the address check a parameter of the lookup in tests, so "public" can mean a second loopback address. Decide in step 7. |
+| A helper can't build a query for Kysely or postgres.js without importing the library | Have that helper take the library's own `sql` function from the caller. The published package still imports nothing. |
+| LISTEN breaks behind a transaction-mode pooler | Already designed for: without `SENDHOOK_DATABASE_DIRECT_URL` the worker only polls. |
+| A foreign driver encodes a parameter in a way we didn't expect | The ingest statements bind only strings (ADR 0017), and test 15 runs every helper against real Postgres. |
+
+---
+
+## 8. What changes in the docs
+
+- **`CLAUDE.md`:** the engine operations (D5), the dependency direction (D6), `isolatedDeclarations` in core, the `mock-receiver` script, the repo layout for `packages/queue` and `apps/mock-receiver`. Each lands with its step.
+- **`docs/spec.md`:** §6 (the routes as built), §8 (D2, D7, D8 and the option names), §10 (the two variables and the `worker` role), §13 (the layout).
+- **`docs/state.md`:** after every step.
