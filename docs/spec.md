@@ -174,7 +174,7 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 - Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
 - Strings can't contain the NUL character (U+0000), which Postgres can't store; that includes the strings and keys inside JSON values such as `examplePayload`.
 - Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
-- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI 3.1 document (`/docs/json`, browsable at `/docs`) is generated from them; a snapshot test fails on any unplanned change.
+- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) by the server's own validator compiler, which reports `validation_failed` issues; `fastify-type-provider-zod` types the handlers and serializes responses. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI 3.1 document (`/docs/json`, browsable at `/docs`) is generated from them; a snapshot test fails on any unplanned change.
 - During a graceful shutdown, Fastify answers new requests with 503 and `Connection: close`, using its own body rather than the error envelope. Clients should retry any 503 or 5xx without a parseable envelope, as they would one from a proxy.
 
 ### Operator API
@@ -464,7 +464,7 @@ docs/
 ```
 
 - The delivery engine lives in `packages/sendhook`, so library mode and server mode run the same code. `apps/server` is a thin shell around it.
-- Published: `sendhook`, `@sendhook/sdk` and `@sendhook/cli`. Every other package is private and bundled into the published ones by tsdown. The migration SQL files ship inside `sendhook`.
+- Published: `sendhook`, `@sendhook/sdk` and `@sendhook/cli`. Every other package is private and bundled into the published ones by tsdown. The migrations ship inside `sendhook` as code, embedded at build time (ADR 0011).
 - Server mode ships as the Docker image.
 
 ---
@@ -473,12 +473,12 @@ docs/
 
 | # | Milestone | Done when |
 | --- | --- | --- |
-| 1 | **Skeleton.** pnpm 11 monorepo, Turborepo, TS 7 strict configs, Oxlint + Prettier, Vitest + Testcontainers harness, tsdown builds, hardened CI (lint, typecheck, test, build, CodeQL, zizmor), Dependabot, Compose (Postgres 18), config package, full Drizzle schema + first migration + migration runner, IDs, secret encryption, projects, API keys, tenants, event types, endpoint CRUD | CI green; a tenant and an endpoint can be created with curl |
+| 1 | **Skeleton.** pnpm 11 monorepo, Turborepo, TS 7 strict configs, Oxlint + Prettier + knip, Vitest + Testcontainers harness, hardened CI (lint, typecheck, test, build, CodeQL, zizmor; Node 26), Dependabot, Compose (Postgres 18), config package, full Drizzle schema + first migration + migration runner, IDs, secret encryption, projects, API keys, tenants, event types, endpoint CRUD through the operator REST API, the CLI (`init`, `migrate`) | CI green; a tenant and an endpoint can be created with curl |
 | 2 | **Happy path.** Ingest with the transactional write, PostgresQueue with LISTEN/NOTIFY, worker, undici sender with SSRF pinning, signing, attempts, mock receiver, library entry with `{ tx }` and the executor helpers | An event reaches only its tenant's endpoints; the signature verifies with a Standard Webhooks library |
 | 3 | **Reliability (Postgres).** Retries, dead-lettering, replay, idempotency, fencing tokens, circuit breaker, per-endpoint concurrency, graceful shutdown, retention, leader-elected scheduler jobs | All guarantee and chaos tests pass |
 | 4 | **Admin dashboard.** Login, overview, tenants, endpoints, events, delivery detail, dead letters with bulk replay, API keys, view-as-tenant, SSE, seed script | A stranger can find a failure and replay it without docs |
 | 5 | **Customer portal.** Sessions, Portal API, pages, branding, CSP, rate limits | A customer adds an endpoint, sees a failure and replays it; the isolation suite passes |
-| 6 | **Proof + launch.** Metrics, Grafana, k6 numbers, README, docs site, OSS files (LICENSE, CONTRIBUTING, SECURITY, Code of Conduct, issue templates), OpenSSF Scorecard, Docker image, demo, npm 0.1.0 via trusted publishing | README has real numbers; the demo works from a phone |
+| 6 | **Proof + launch.** Metrics, Grafana, k6 numbers, tsdown builds of the published packages and the Node 22/24/26 CI matrix against them, README, docs site, OSS files (LICENSE, CONTRIBUTING, SECURITY, Code of Conduct, issue templates), OpenSSF Scorecard, Docker image, demo, npm 0.1.0 via trusted publishing | README has real numbers; the demo works from a phone |
 | 7 | **Redis backend (0.2).** RedisStreamsQueue, retry mover, outbox sweeper, one test suite run against both backends | All chaos tests pass on both backends |
 | 8 | **Upgrades.** Rate limits, secret rotation, encryption-key rekey job, portal-react, RustRedisQueue, OpenTelemetry, per-endpoint FIFO, inbound mode | Each ships as a minor release |
 

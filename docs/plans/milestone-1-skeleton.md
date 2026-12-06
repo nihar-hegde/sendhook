@@ -1,6 +1,7 @@
 # Milestone 1 plan: Skeleton
 
-- Status: Proposed (waiting for the author's approval)
+- Status: Approved 2026-11-29; in progress (see the §10 table for each step).
+- How to read it: the "Step N notes" record what each step actually built. Where they differ from the original plan in §1–§12 (names, files, a dropped or deferred piece), the notes win.
 - Date: 2026-11-29
 - Spec: §14 row 1. Rules: `CLAUDE.md`. Decisions: `docs/decisions/`.
 
@@ -359,6 +360,28 @@ Where the build differs from §6, and why:
 - **Docs updated in this step:**
   - **CLAUDE.md:** the Node row, the approved list (`knip`), the commands (`pnpm knip`), and the CI and Dependabot rules (`$/`, zizmor fails, 7-day cooldown).
   - **Spec §11:** the CI line.
+
+## Step 10 notes (2026-12-02)
+
+- **The row's checklist was already done.** Every item landed with its own step (steps 4–9): CLAUDE.md's layout, commands, core rule, error class and approved list; spec §4, §6, §10 and §13; ADRs 0010–0012 and 0003's status. Step 10 was the cross-check.
+- **References, checked mechanically:** a throwaway script listed every `spec §N` in the docs, code comments and workflows (about 40 outside this plan, plus the spec's own), every `ADR NNNN` and every relative Markdown link.
+  - All of them resolve.
+  - Each reference outside this plan was then read in context; each points at the right topic.
+- **Contradictions found and fixed:**
+  - **CLAUDE.md:** the install-script rule named `onlyBuiltDependencies`, but pnpm 11 here uses `strictDepBuilds` + `allowBuilds`.
+  - **CLAUDE.md:** `waitFor` doesn't exist yet. The plan's `packages/testing/src/wait-for.ts` is deferred to the first test that has to wait (M2), and CLAUDE.md now says so.
+  - **CLAUDE.md:** the layout now says each package appears with its milestone, and that `docs/state.md` lists what exists.
+  - **Spec §6:** validation is done by the server's own compiler (step 7), not by the type provider's.
+  - **Spec §13:** migrations ship as code (ADR 0011), not as SQL files.
+  - **Spec §14:** "tsdown builds" moved from M1 to M6 together with the Node 22/24/26 matrix (the author's Node decision in step 9). The M1 row now names knip, the operator REST API and the CLI.
+  - **README:** the commands are current (`pnpm check` includes unit tests; `pnpm test`, `pnpm dev`, `pnpm sendhook init`).
+  - **This plan's header:** status "Approved; in progress", and the step notes win where they differ from §1–§12.
+- **Left as they are, on purpose:**
+  - §1–§12 of this plan stay as approved (`request.operator`, `roles/api.ts`, `security-headers.ts`, `fastify-plugin`, `factories.ts`), because the step notes record every change.
+  - ADR 0012's mentions of `sk_` are its history.
+  - `tokens.test.ts` keeps a Stripe-style `sk_live_…` key as a negative example.
+  - The plan's `json.ts` is still deferred (step 2 notes), and so is `wait-for.ts` (above). Test factories ended up as `apps/server/src/test/build-test-app.ts` (step 7).
+- **Still open, as recorded in `docs/state.md`:** the published `.d.ts` approach (M2), the Node matrix and builds (M6), cascade deletes on large histories (M3), and API key revoke before M4.
 
 ---
 
@@ -819,7 +842,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 7 | ✅ **Done; see "Step 7 notes".** **server:** main, lifecycle, buildApp, plugins, routes + tests 7–13 and 15 | `pnpm test`; `pnpm dev` + `/docs` loads | `feat(server): operator API for tenants, endpoints and event types` |
 | 8 | ✅ **Done; see "Step 8 notes".** **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | ✅ **Done; see "Step 9 notes".** **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
-| 10 | **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
+| 10 | ✅ **Done; see "Step 10 notes".** **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
 | 11 | **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |
 
 Steps 2–3 and step 9 don't depend on each other, but they're small and should be reviewed in order, so they run in this session one after another.

@@ -17,10 +17,18 @@ Prerequisites: Node 26 (see `.nvmrc`), pnpm 11 and Docker.
 ```bash
 nvm use
 pnpm install
-pnpm check
+pnpm check              # format check, lint, typecheck and unit tests
+pnpm test               # also the integration tests (real Postgres in Docker)
 ```
 
-`pnpm check` runs formatting, lint and typecheck. More commands arrive with the code; the full list is in [CLAUDE.md](CLAUDE.md#commands).
+To try the API locally, copy `.env.example` to `.env`, set `SENDHOOK_ENCRYPTION_KEYS` (the file says how), then:
+
+```bash
+pnpm dev                # Postgres in Docker + the server on http://127.0.0.1:8080 (docs at /docs)
+pnpm sendhook init      # migrates, creates the "default" project and prints an API key once
+```
+
+The full command list is in [CLAUDE.md](CLAUDE.md#commands).
 
 ## License
 

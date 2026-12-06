@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-01, step 9 committed; step 10 not started
+- Last updated: 2026-12-02, step 10 finished, waiting for commit approval
 
 ## Where we are
 
@@ -21,10 +21,12 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   | 6 | `85e015e feat(sendhook): management services` | services in `packages/sendhook`; scoped data access in `packages/db` |
   | 7 | `87f1f4e feat(tests): …` | the operator API server in `apps/server` with its tests (the subject names only the tests) |
   | 8 | `8f08c25 feat(cli): migrate and init commands` | the `sendhook` CLI in `packages/cli` |
-  | 9 | `ci: lint, typecheck, test, build, CodeQL and zizmor` | CI workflows, Dependabot, PR template, knip (see "Step 9 notes") |
+  | 9 | `6696a4d ci: lint, typecheck, test, build, CodeQL and zizmor` | CI workflows, Dependabot, PR template, knip |
 
-- **Nothing is in progress.** At the step 9 commit, everything `ci.yml` runs passed locally (`pnpm check` with 143 unit tests, `db:check`, `knip`, build, 83 integration tests), and zizmor (pedantic) reported no findings. The first real CI run waits for the GitHub repository (step 11).
-- **Next:** step 10, once the author says "start step 10": a docs pass (spec references resolve, nothing contradicts). Then step 11: a fresh-clone check, the curl demo and the list of manual GitHub settings.
+- **Step 10 (docs pass) is done but not committed.** Every spec, ADR and link reference resolves. Eight stale statements are fixed across CLAUDE.md, the spec (§6, §13, §14), the README and the plan's header. See "Step 10 notes" in the plan.
+  - `pnpm check` and knip pass. Only Markdown changed.
+  - The proposed commit is `docs: record milestone 1 decisions`.
+- **Next:** with the author's OK, commit step 10, then step 11, the final check: a fresh clone → `pnpm install && pnpm check && pnpm test`, the curl demo, and the list of manual GitHub settings (under "Map" below). Then Milestone 1 is done, apart from the first real CI run once the author creates the GitHub repository.
 
 ## How we work
 

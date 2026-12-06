@@ -90,6 +90,7 @@ packages/cli         @sendhook/cli: init, migrate, worker
 packages/testing     test harness: one Postgres container per run, one database per test file
 ```
 
+- This is the full layout. Each package and app appears with the milestone that needs it (spec §14); `docs/state.md` lists what exists today.
 - Dependency direction: `core` ← `config`, `contracts`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
 - `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
@@ -180,7 +181,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 
 - Ask before adding any dependency that isn't in the approved list. Prefer the standard library (`node:crypto`, `node:net` `BlockList`, `node:dns`, `node:util` `parseArgs`, `node:stream`).
 - A proposal states what it replaces or saves, its maintainers and last release, weekly downloads, license (MIT, Apache-2.0, BSD or ISC only), whether it has install scripts, how many transitive dependencies it brings, and that the name isn't a typosquat.
-- Pin versions through pnpm catalogs and commit the lockfile. Keep pnpm 11's `minimumReleaseAge` (1 day) on. Only packages on the `onlyBuiltDependencies` allowlist may run install scripts.
+- Pin versions through pnpm catalogs and commit the lockfile. Keep pnpm 11's `minimumReleaseAge` (1 day) on. Install scripts are blocked (`strictDepBuilds: true`) unless the package is reviewed in `allowBuilds` in `pnpm-workspace.yaml`, with the reason next to it.
 
 ## Testing
 
@@ -203,7 +204,7 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 **How tests are written**
 - The name states the behaviour, e.g. `retries a 503 and succeeds on the third attempt`.
 - Arrange, act, assert. Readable beats DRY. Use small factories (`createTenant()`, `createEndpoint()`), not shared mutable fixtures.
-- Deterministic: no `sleep`. Use a `waitFor(condition, timeoutMs)` helper. Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
+- Deterministic: no `sleep`. Use a `waitFor(condition, timeoutMs)` helper (added to `packages/testing` with the first test that has to wait, in M2). Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
 - Isolated: each test file gets its own database, cloned from a migrated template, so files run in parallel.
 - A flaky test is a bug: fix it or delete it. Never add retries to hide it.
 - Once `RedisStreamsQueue` exists, one shared suite runs against both queue backends.
