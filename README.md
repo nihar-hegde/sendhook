@@ -2,7 +2,7 @@
 
 Open-source (MIT), TypeScript-native outbound webhook delivery. Your app hands Sendhook an event; Sendhook stores it in Postgres, signs it ([Standard Webhooks](https://www.standardwebhooks.com/)), delivers it to every subscribed endpoint, retries, dead-letters what can't be delivered, and logs every attempt. Run it as a library inside a Node app or as a standalone server.
 
-> **Status: under construction.** Milestone 1 (skeleton) is in progress. Nothing is published yet. See the [roadmap](docs/spec.md#14-roadmap).
+> **Status: under construction.** Milestone 1 (skeleton) is done: the operator REST API manages tenants, endpoints and event types, but nothing is delivered yet. Milestone 2 (delivery) is next. Nothing is published yet. See the [roadmap](docs/spec.md#14-roadmap).
 
 ## Docs
 
