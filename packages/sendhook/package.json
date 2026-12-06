@@ -1,0 +1,22 @@
+{
+  "name": "sendhook",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript-native outbound webhook delivery. In milestone 1 this holds the management services that the server and CLI share; the public library API arrives in milestone 2.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@sendhook/contracts": "workspace:*",
+    "@sendhook/core": "workspace:*",
+    "@sendhook/db": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

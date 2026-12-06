@@ -1,0 +1,71 @@
+# Dependency and action updates (CLAUDE.md → Dependencies, CI and release).
+#
+# - A 7-day cooldown (zizmor's recommended minimum): most malicious releases are found and
+#   pulled within days, so we never take a version that new. It also keeps every update
+#   older than pnpm's 1-day release-age gate, so Dependabot's pull requests can install.
+#   Security updates aren't delayed: Dependabot doesn't apply the cooldown to them.
+# - Groups are explicit. There's deliberately no catch-all "*" group: it has been reported
+#   to bypass the cooldown.
+# - Commit messages follow Conventional Commits: `build(deps): …` and `ci(deps): …`.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    # The pnpm workspace root: one lockfile and the catalog in pnpm-workspace.yaml.
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      fastify:
+        patterns: ["fastify", "fastify-*", "@fastify/*"]
+      drizzle:
+        patterns: ["drizzle-orm", "drizzle-kit"]
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      testcontainers:
+        patterns: ["testcontainers", "@testcontainers/*"]
+      oxlint:
+        patterns: ["oxlint", "oxlint-*"]
+      types:
+        patterns: ["@types/*"]
+    ignore:
+      # Pinned to Node 22's types on purpose: the published packages support Node 22.12+,
+      # so using a newer Node API must fail typecheck (plan, step 1 notes).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    # The workflows, plus the shared setup action they use.
+    directories: ["/", "/.github/actions/setup"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+
+  - package-ecosystem: docker-compose
+    # The local development database. Keep packages/testing/src/global-setup.ts's default
+    # image in step when this changes.
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    ignore:
+      # A new Postgres major needs a data migration of the dev volume. The CI matrix
+      # already tests every supported major.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

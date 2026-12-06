@@ -1,0 +1,18 @@
+# Generated or tool-owned files
+pnpm-lock.yaml
+**/CHANGELOG.md
+**/dist/
+**/coverage/
+.turbo/
+
+# Markdown is hand-written prose. Prettier pads every table row to the widest cell,
+# so a one-cell edit rewrites the whole table and buries the real change in review.
+*.md
+
+# Generated from packages/db/migrations by scripts/embed-migrations.ts.
+packages/db/src/migrations.generated.ts
+# Owned by drizzle-kit.
+packages/db/migrations/meta/
+
+# Test snapshots are written by Vitest and compared byte for byte.
+**/__snapshots__/

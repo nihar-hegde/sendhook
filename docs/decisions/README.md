@@ -26,10 +26,13 @@ What becomes easier, what becomes harder, and what we give up.
 | --- | --- | --- |
 | [0001](0001-postgres-source-of-truth.md) | Postgres is the single source of truth | Accepted |
 | [0002](0002-postgres-queue-first.md) | Our own Postgres queue first; Redis Streams after 0.1.0 | Accepted |
-| [0003](0003-sendhook-schema-and-migration-runner.md) | Own Postgres schema and our own migration runner | Accepted |
+| [0003](0003-sendhook-schema-and-migration-runner.md) | Own Postgres schema and our own migration runner | Accepted (shipping detail superseded by 0011) |
 | [0004](0004-dashboard-static-spa.md) | Dashboard and portal as a static SPA, not Next.js | Accepted |
 | [0005](0005-undici-pinned-dns.md) | undici with SSRF-validated, pinned DNS for delivery | Accepted |
 | [0006](0006-opaque-session-tokens.md) | Opaque, revocable session tokens instead of JWTs | Accepted |
 | [0007](0007-single-server-app-with-roles.md) | One server app with roles; the engine lives in the library | Accepted |
 | [0008](0008-toolchain.md) | Toolchain: Node 26, TypeScript 7, Oxlint, pnpm 11, tsdown, trusted publishing | Accepted |
 | [0009](0009-encryption-key-ring.md) | Encryption key ring with key IDs in the ciphertext | Accepted |
+| [0010](0010-source-only-internal-packages.md) | Internal packages are source-only | Accepted |
+| [0011](0011-embedded-migrations.md) | Migrations are embedded in code | Accepted |
+| [0012](0012-api-key-format.md) | API key format: `shk_` + random body + checksum | Accepted |

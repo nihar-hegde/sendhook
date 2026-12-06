@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // A published package (CLAUDE.md): every export spells out its type, so declarations
+    // can be generated file by file. `isolatedDeclarations` requires `declaration`.
+    "declaration": true,
+    "isolatedDeclarations": true
+  },
+  "include": ["src"]
+}

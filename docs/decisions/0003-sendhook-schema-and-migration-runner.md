@@ -1,6 +1,6 @@
 # 0003. Own Postgres schema and our own migration runner
 
-- Status: Accepted
+- Status: Accepted. How migrations ship is superseded by ADR 0011 (embedded in code, not shipped as files).
 - Date: 2026-11-29
 
 ## Context

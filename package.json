@@ -1,0 +1,40 @@
+{
+  "name": "sendhook-monorepo",
+  "private": true,
+  "description": "Sendhook monorepo: TypeScript-native outbound webhook delivery.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.29.0",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "scripts": {
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:unit",
+    "dev": "docker compose -f deploy/docker-compose.yml up --detach --wait && pnpm --filter @sendhook/server dev",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "knip": "knip",
+    "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives",
+    "typecheck": "tsc --noEmit -p . && turbo run typecheck",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "db:generate": "pnpm --filter @sendhook/db run generate",
+    "db:check": "pnpm --filter @sendhook/db run migrations:check",
+    "db:migrate": "pnpm sendhook migrate",
+    "sendhook": "node --env-file-if-exists=.env packages/cli/src/main.ts",
+    "build": "turbo run build",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "catalog:",
+    "@types/node": "catalog:",
+    "knip": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "prettier": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

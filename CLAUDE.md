@@ -3,8 +3,10 @@
 Open-source (MIT), TypeScript-native **outbound** webhook delivery. An app (the **operator**) hands Sendhook an event for one of its customers (a **tenant**). Sendhook stores it, fans it out to that tenant's subscribed endpoints, signs it (Standard Webhooks), delivers it, retries, dead-letters what can't be delivered, supports replay, and logs every attempt. It runs as a library inside a Node app (`npm i sendhook`) or as a server (one Docker image + Postgres).
 
 **Where things live**
+- `docs/state.md`: where the work stands (current step, what's done, decisions in flight, open follow-ups). **Read it at the start of every session, and update it at the end of every turn that changes code, docs, decisions or the next step.**
 - `docs/spec.md`: the design and source of truth (data model, APIs, delivery engine, config, roadmap). Read the relevant section before changing behaviour.
 - `docs/decisions/`: ADRs, the *why* behind each choice. Read the relevant one before re-opening a decision.
+- `docs/plans/`: milestone plans, with notes on what each step decided.
 - This file: how to work in the repo. It links to the spec instead of repeating it, so the two can't drift.
 
 If code, spec and this file disagree, stop and raise it. Don't silently pick one.
@@ -29,7 +31,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 
 | Area | Choice |
 | --- | --- |
-| Runtime | Node 26 LTS for dev and the Docker image. Published packages support Node ≥ 22.12 (CI on 22, 24, 26). |
+| Runtime | Node 26 LTS for dev and the Docker image. Published packages support Node ≥ 22.12. CI runs on Node 26; the 22/24/26 matrix arrives with the published builds (M6) and tests those builds. |
 | Language | TypeScript 7 (native `tsc`), strict, ESM only |
 | HTTP server | Fastify 5 · Zod 4 through `fastify-type-provider-zod` · `@fastify/swagger` (OpenAPI at `/docs`) |
 | Database | Postgres (Compose: 18; supported: 15 to 19) · `pg` (node-postgres) · Drizzle ORM 0.45.x · every table in the `sendhook` schema |
@@ -43,7 +45,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 | Quality | Oxlint (type-aware) · Prettier · Vitest 5 · Testcontainers (+ Toxiproxy module) · fast-check · k6 |
 | CI | GitHub Actions · CodeQL · zizmor · Dependabot |
 
-**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
+**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); `knip` (dev, finds unused files, exports and dependencies); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
 
 ## Commands
 
@@ -51,21 +53,25 @@ Milestone 1 creates these scripts. Keep this list in sync with the root `package
 
 ```bash
 pnpm install            # frozen lockfile in CI; pnpm's release-age gate stays on
-pnpm dev                # Compose (Postgres) + server (role=all) + dashboard + mock receiver, in watch mode
-pnpm check              # lint + typecheck + unit tests; run before every commit
+pnpm dev                # Compose (Postgres) + server (role=all) in watch mode; env from .env (copy .env.example). Dashboard and mock receiver join later
+pnpm check              # format check + lint + typecheck + unit tests; run before every commit
 pnpm test               # unit + integration (needs Docker)
 pnpm test:unit
-pnpm test:integration
+pnpm test:integration   # real Postgres via Testcontainers; Docker must be running
 pnpm lint               # oxlint --type-aware
-pnpm format             # prettier --write
-pnpm typecheck          # tsc -b
+pnpm format             # prettier --write (code, JSON, YAML; not Markdown)
+pnpm format:check
+pnpm knip               # unused files, exports and dependencies (runs in CI)
+pnpm typecheck          # tsc --noEmit for root configs, then every package via Turborepo
 pnpm build              # turbo run build
-pnpm db:generate        # drizzle-kit: write a SQL migration from schema changes
-pnpm db:migrate         # apply migrations to DATABASE_URL
+pnpm db:generate        # drizzle-kit: SQL migration from schema changes, then embed it
+pnpm db:check           # fails if the embedded migrations are out of date
+pnpm db:migrate         # apply migrations to DATABASE_URL (pnpm sendhook migrate)
+pnpm sendhook <command> # the CLI from source, reading .env if present: init, migrate (spec §10)
 pnpm changeset          # describe a change to a published package
 ```
 
-To run one test file: `pnpm --filter <package> exec vitest run <path>`.
+To run one test file: `pnpm vitest run <path>` from the root. Vitest 5 only reads the root config.
 
 ## Repo layout (details: spec §13)
 
@@ -76,14 +82,17 @@ apps/mock-receiver   configurable flaky endpoint for tests and demos
 packages/sendhook    the library (published as `sendhook`): send, management, worker, scheduler jobs, migrate
 packages/core        pure logic: signing, backoff, breaker, classification, SSRF ranges, IDs
 packages/config      Zod schemas for env vars and library options
+packages/contracts   Zod schemas for the REST API: requests, responses, errors (OpenAPI is generated from them)
 packages/db          Drizzle schema, SQL migrations, migration runner, tenant-scoped data access
 packages/queue       Queue interface, PostgresQueue, RedisStreamsQueue
 packages/sdk         @sendhook/sdk: REST client + verify()
 packages/cli         @sendhook/cli: init, migrate, worker
+packages/testing     test harness: one Postgres container per run, one database per test file
 ```
 
-- Dependency direction: `core` ← `config`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`.
-- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env. It takes time and randomness as arguments.
+- This is the full layout. Each package and app appears with the milestone that needs it (spec §14); `docs/state.md` lists what exists today.
+- Dependency direction: `core` ← `config`, `contracts`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
+- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
 
@@ -97,13 +106,13 @@ packages/cli         @sendhook/cli: init, migrate, worker
 
 **Boundaries and data**
 - Parse, don't validate: use Zod at every trust boundary (HTTP input, env and library options, queue messages, anything read from a receiver). Inside the boundary, pass typed values and don't re-check.
-- Read env vars only in `packages/config`. Everything else receives typed config.
+- Read env vars only in `packages/config`. Everything else receives typed config. The one exception is test infrastructure (`packages/testing/src/global-setup.ts` reads `SENDHOOK_TEST_PG_IMAGE`). The lint config lists every allowed file.
 - SQL: use Drizzle's query builder or its parameterized `sql` template. Never build SQL by string concatenation. `sql.raw` is only for compile-time constants.
 - Keep transactions short and pass `tx` explicitly. No network calls inside a transaction.
-- Pure functions in `core` take `now` and `random` as inputs. SQL uses the database's `now()` for leases and scheduling, so workers on different hosts agree.
+- SQL uses the database's `now()` for leases and scheduling, so workers on different hosts agree. Application code that needs the time passes it into `core` explicitly.
 
 **Errors and async**
-- Throw `SendhookError` subclasses with a stable `code` (the same codes the API returns) and attach `cause`. Never throw strings.
+- Throw `SendhookError` (one class, no subclasses) with a stable `code` from the registry in `packages/core/src/errors.ts`. The registry maps each code to its HTTP status, and the API returns the same codes. Attach `cause`. Never throw strings or plain `Error`s on purpose, and never put raw input or secrets in a message.
 - Never swallow an error. Every `catch` either handles it, rethrows it with context, or logs and counts it.
 - Expected delivery outcomes (4xx, 5xx, timeouts, DNS failures) are return values (a result union from the classifier), not exceptions.
 - No floating promises (enforced by lint). Every query and outbound call has a timeout or an `AbortSignal`; pass signals down.
@@ -120,7 +129,7 @@ packages/cli         @sendhook/cli: init, migrate, worker
 Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These are requirements, not suggestions.
 
 **Access control and tenant isolation** (A01; API1, API3, API5)
-- Every tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forTenant(projectId, tenantId)`). Route handlers never build unscoped queries.
+- Every project- or tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forProject(db, projectId)`, `forTenant(db, tenant)`). The only unscoped operations are `ensureProject` and `lookupApiKey`, which establish the scope. Route handlers never build queries at all: they call services.
 - Scope comes from credentials, never from the request: the project from the API key, the tenant from the portal session.
 - A resource in another tenant or project returns 404, not 403.
 - Request schemas are `z.strictObject` with explicit fields, so nothing can be mass-assigned. Every route declares a response schema, so Fastify serializes only the listed fields and internal columns can't leak.
@@ -144,7 +153,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 - Receiver response bodies are attacker-controlled. The dashboard and portal render them as plain text only; never `dangerouslySetInnerHTML`.
 
 **Authentication and sessions** (A07; API2)
-- Operator: `Authorization: Bearer sk_…`, looked up by its SHA-256 hash; revoked keys are rejected.
+- Operator: `Authorization: Bearer shk_…` (format in ADR 0012), looked up by its SHA-256 hash; revoked keys are rejected.
 - Admin and portal sessions are opaque random tokens, stored hashed, short-lived and revocable (spec §9). The admin cookie is `HttpOnly; Secure; SameSite=Strict`. The portal token comes in the URL fragment, is held in memory and is sent as a Bearer header.
 - Rate-limit logins and authentication failures. Auth errors say only `unauthorized`.
 
@@ -159,11 +168,11 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 
 **Misconfiguration** (A02)
 - Secure defaults. Config is validated at startup and fails fast with a clear message that contains no secret values.
-- Dashboard and portal responses send a CSP (portal `frame-ancestors` from `portal_allowed_origins`), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Secret-bearing API responses send `Cache-Control: no-store`.
+- Dashboard and portal responses send a CSP (portal `frame-ancestors` from `portal_allowed_origins`), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Operator API responses send `Cache-Control: no-store` (they carry tenant data, and two of them a signing secret).
 - Containers: multi-stage build, non-root user, no secrets in images or layers, healthcheck on `/healthz`.
 
 **Logging and alerting** (A09)
-- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure).
+- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure). Services emit these through the `audit` sink passed to `createServices`, after the change is committed, so every entry point is covered.
 - When a change adds a failure mode someone should be alerted to, add a metric for it (spec §12).
 
 **Supply chain and integrity** (A03, A08): see "Dependencies" and "CI and release". Released migrations are immutable, and the runner verifies their checksums.
@@ -172,7 +181,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 
 - Ask before adding any dependency that isn't in the approved list. Prefer the standard library (`node:crypto`, `node:net` `BlockList`, `node:dns`, `node:util` `parseArgs`, `node:stream`).
 - A proposal states what it replaces or saves, its maintainers and last release, weekly downloads, license (MIT, Apache-2.0, BSD or ISC only), whether it has install scripts, how many transitive dependencies it brings, and that the name isn't a typosquat.
-- Pin versions through pnpm catalogs and commit the lockfile. Keep pnpm 11's `minimumReleaseAge` (1 day) on. Only packages on the `onlyBuiltDependencies` allowlist may run install scripts.
+- Pin versions through pnpm catalogs and commit the lockfile. Keep pnpm 11's `minimumReleaseAge` (1 day) on. Install scripts are blocked (`strictDepBuilds: true`) unless the package is reviewed in `allowBuilds` in `pnpm-workspace.yaml`, with the reason next to it.
 
 ## Testing
 
@@ -180,7 +189,7 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 
 **Write**
 - **Integration tests by default** (Vitest + Testcontainers, real Postgres; real Redis once that backend exists). Drive the system the way users do, through the REST API or the library API. Assert what can be observed: database state, what the mock receiver got, and that the signature verifies with the official Standard Webhooks library.
-- **Unit tests only in `packages/core`**, where the logic is pure and has real edge cases: signing vectors, backoff bounds, the classification table, SSRF ranges, breaker transitions. Write one table-driven test (`it.each`) per function, or a fast-check property for invariants such as "the delay always falls within 50–100% of the step".
+- **Unit tests only for pure logic with real edge cases:** `packages/core` (signing vectors, backoff bounds, the classification table, SSRF ranges, breaker transitions) and env parsing in `packages/config`. Everything else is covered by integration tests. Write one table-driven test (`it.each`) per function, or a fast-check property for invariants such as "the delay always falls within 50–100% of the step".
 - **Guarantee tests:** one per guarantee and safety rule, each actively trying to break it (kill a worker mid-send, cut the DB connection with Toxiproxy, hang an endpoint, flush Redis, read across tenants). These are the most important tests in the repo.
 - **Contract test:** a snapshot of the generated OpenAPI document, so an accidental API change fails CI.
 - **Every bug fix starts with a failing test** that reproduces the bug.
@@ -195,7 +204,7 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 **How tests are written**
 - The name states the behaviour, e.g. `retries a 503 and succeeds on the third attempt`.
 - Arrange, act, assert. Readable beats DRY. Use small factories (`createTenant()`, `createEndpoint()`), not shared mutable fixtures.
-- Deterministic: no `sleep`. Use a `waitFor(condition, timeoutMs)` helper. Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
+- Deterministic: no `sleep`. Use a `waitFor(condition, timeoutMs)` helper (added to `packages/testing` with the first test that has to wait, in M2). Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
 - Isolated: each test file gets its own database, cloned from a migrated template, so files run in parallel.
 - A flaky test is a bug: fix it or delete it. Never add retries to hide it.
 - Once `RedisStreamsQueue` exists, one shared suite runs against both queue backends.
@@ -217,8 +226,8 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 
 ## CI and release
 
-- Every PR runs: install (frozen lockfile) → lint → typecheck → unit → integration → build → OpenAPI contract check. CodeQL and zizmor run alongside.
-- Workflows set `permissions: {}` at the top and grant per job. Every action, including `actions/*`, is pinned to a full commit SHA (Dependabot keeps them current). Check out with `persist-credentials: false`. Never use `pull_request_target`, and never expose secrets to PR workflows.
-- Dependabot covers npm and github-actions, with a cooldown of at least 1 day so its PRs pass pnpm's release-age gate.
+- Every PR runs (`.github/workflows/ci.yml`): install (frozen lockfile) → format check → lint → typecheck → unit → `db:check` → knip → build, and the integration tests, which include the OpenAPI contract snapshot. CodeQL and zizmor run alongside. The Postgres 15–19 matrix runs on `main`, weekly and on demand.
+- Workflows set `permissions: {}` at the top and grant per job. Every action, including `actions/*`, is pinned to a full commit SHA (Dependabot keeps them current), and this repo's own actions are referenced as `$/…` (GitHub's self-repository syntax), never `./…`. zizmor's findings fail the build. Check out with `persist-credentials: false`. Never use `pull_request_target`, and never expose secrets to PR workflows.
+- Dependabot covers npm, github-actions and the Compose file, with a 7-day cooldown (security updates aren't delayed) and explicit groups, never a catch-all.
 - Release: Changesets on `main`, then publish through npm trusted publishing (OIDC, provenance on) from a protected `release` environment that needs the author's approval. No long-lived npm tokens.
 - The Docker image is built in CI, multi-arch, tagged with the version, and runs as non-root.

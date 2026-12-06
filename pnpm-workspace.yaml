@@ -1,0 +1,66 @@
+packages:
+  - apps/*
+  - packages/*
+
+# One version of every shared dependency. Packages reference these with "catalog:".
+# catalogMode: strict makes `pnpm add` refuse versions outside the catalog.
+catalogMode: strict
+catalog:
+  "@changesets/cli": ^3.1.0
+  "@fastify/swagger": ^9.9.5
+  "@fastify/swagger-ui": ^6.1.5
+  # Library code supports Node >= 22.12, so its types come from Node 22: using a
+  # newer Node API in a published package fails typecheck.
+  "@types/node": ^22.20.7
+  "@testcontainers/postgresql": ^12.2.2
+  "@types/pg": ^8.23.1
+  drizzle-kit: ^0.31.11
+  drizzle-orm: ^0.45.4
+  fast-check: ^4.11.0
+  fastify: ^5.12.8
+  fastify-type-provider-zod: ^7.0.0
+  knip: ^6.49.0
+  # Types only. A required peer of fastify-type-provider-zod (strictPeerDependencies).
+  openapi-types: ^12.1.3
+  oxlint: ^1.95.0
+  oxlint-tsgolint: ^7.0.2009
+  pg: ^8.23.1
+  pino: ^10.4.0
+  prettier: ^3.10.1
+  turbo: ^2.11.13
+  typescript: ^7.0.2
+  vitest: ^5.1.2
+  zod: ^4.6.7
+
+# Supply-chain protection (CLAUDE.md → Dependencies).
+# Don't install versions published less than a day ago (most malicious releases are
+# pulled within hours). Setting it explicitly also turns on minimumReleaseAgeStrict.
+minimumReleaseAge: 1440
+# Fail the install if a package's publish trust drops (e.g. trusted publisher → plain
+# token), which is what a stolen-token release looks like.
+trustPolicy: no-downgrade
+# Narrow, reviewed exceptions only. Each entry says why it is safe.
+trustPolicyExclude:
+  # Published 2024-11-13 by the undici maintainer (matteo.collina); undici's release
+  # lines have mixed provenance. Pinned by @types/node@22 (~6.21.0). Checked 2026-11-29.
+  - undici-types@6.21.0
+# Only direct dependencies may come from git or tarball URLs.
+blockExoticSubdeps: true
+# Dependency install scripts are blocked unless reviewed here. `false` = reviewed and
+# denied (the package works without its script); `true` = reviewed and allowed. Every
+# entry says why. None are allowed so far.
+strictDepBuilds: true
+allowBuilds:
+  # Optional native speed-ups for SSH. Testcontainers pulls them in through its Docker
+  # client, but we talk to the local Docker socket, never over SSH.
+  cpu-features: false
+  ssh2: false
+  # The postinstall only verifies the platform binary, which pnpm already installs as an
+  # optional dependency. Pulled in by drizzle-kit and Vite.
+  esbuild: false
+  # The postinstall only checks for an incompatible version. Pulled in through
+  # Testcontainers' Docker client (gRPC).
+  protobufjs: false
+# Fail on incompatible engines and unmet peer dependencies instead of warning.
+engineStrict: true
+strictPeerDependencies: true

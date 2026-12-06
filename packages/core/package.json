@@ -1,0 +1,21 @@
+{
+  "name": "@sendhook/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure logic shared by every Sendhook package: errors, IDs, tokens, secret encryption and input validation.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

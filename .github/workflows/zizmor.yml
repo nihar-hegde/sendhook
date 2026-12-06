@@ -1,0 +1,37 @@
+# Audits the workflow and action files themselves: template injection, credentials left
+# in checkouts, unpinned or impostor actions, over-broad permissions. A finding fails the
+# job, so a risky workflow change can't merge unnoticed.
+name: zizmor
+
+on:
+  pull_request:
+    paths: [".github/**"]
+  push:
+    branches: [main]
+    paths: [".github/**"]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Pinned like the action, so an audit can't change under us between runs.
+          version: 1.33.1
+          # Fail the job on findings and annotate the diff, instead of only uploading a
+          # report to the Security tab.
+          advanced-security: false
+          annotations: true

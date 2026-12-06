@@ -1,0 +1,22 @@
+{
+  "name": "@sendhook/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The sendhook command: migrate the database and set up a project with its first API key.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@sendhook/config": "workspace:*",
+    "@sendhook/core": "workspace:*",
+    "@sendhook/db": "workspace:*",
+    "@sendhook/testing": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-orm": "catalog:",
+    "sendhook": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

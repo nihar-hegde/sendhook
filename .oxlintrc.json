@@ -1,0 +1,156 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "import",
+    "node",
+    "promise",
+    "vitest",
+    "oxc"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      { "ts-expect-error": "allow-with-description" }
+    ],
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/require-await": "error",
+    "typescript/return-await": ["error", "in-try-catch"],
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/prefer-nullish-coalescing": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/consistent-type-exports": "error",
+    "typescript/no-import-type-side-effects": "error",
+
+    "import/no-cycle": "error",
+    "import/no-default-export": "error",
+    "import/no-duplicates": "error",
+    "import/no-mutable-exports": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "node/no-process-env": "error",
+    "eqeqeq": "error",
+    "no-console": "error",
+    "oxc/no-async-endpoint-handlers": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.config.ts"],
+      "rules": { "import/no-default-export": "off" }
+    },
+    {
+      "files": [
+        "packages/config/**",
+        "apps/*/src/main.ts",
+        "packages/cli/src/main.ts",
+        "packages/testing/src/global-setup.ts"
+      ],
+      "rules": { "node/no-process-env": "off" }
+    },
+    {
+      "files": ["packages/cli/**"],
+      "rules": { "no-console": "off" }
+    },
+    {
+      "files": ["**/*.test.ts"],
+      "rules": { "typescript/no-non-null-assertion": "off" }
+    },
+    {
+      "files": ["packages/core/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:fs",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:fs/promises",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:http",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:https",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:http2",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:dns",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:dns/promises",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:child_process",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:timers",
+                "message": "packages/core is pure: take time as an argument."
+              },
+              {
+                "name": "node:timers/promises",
+                "message": "packages/core is pure: take time as an argument."
+              },
+              {
+                "name": "pg",
+                "message": "packages/core is pure: no database access."
+              },
+              {
+                "name": "drizzle-orm",
+                "message": "packages/core is pure: no database access."
+              },
+              {
+                "name": "redis",
+                "message": "packages/core is pure: no Redis access."
+              },
+              {
+                "name": "undici",
+                "message": "packages/core is pure: no network access."
+              },
+              {
+                "name": "fastify",
+                "message": "packages/core is pure: no HTTP server."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -62,37 +62,50 @@ Every table lives in the Postgres schema **`sendhook`**, never `public`, so libr
 
 All timestamps are `timestamptz`, stored as UTC. IDs are prefixed ULIDs stored as `text`: `prj_`, `key_`, `ten_`, `evt_` (event type), `ep_`, `msg_`, `del_`, `att_`, `ses_`. They are generated in `packages/core` from `crypto.randomBytes`.
 
+The schema is defined in `packages/db/src/schema/`, one file per table. Status columns are `text` with a CHECK constraint built from the domain constants in `packages/core/src/domain.ts`, not Postgres enums, which are hard to change. ID columns are typed with the branded ID types, so a query can't mix up a tenant ID and an endpoint ID.
+
 | Table | Columns | Constraints / notes |
 | --- | --- | --- |
-| `projects` | id, name, portal_branding jsonb, portal_allowed_origins text[], created_at | |
-| `api_keys` | id, project_id, key_hash, prefix, name, last_used_at, created_at, revoked_at | Key format `sk_<32 random bytes, base62>`; store SHA-256 only; unique (key_hash); show the key once |
-| `tenants` | id, project_id, external_id, name, metadata jsonb, created_at, updated_at | unique (project_id, external_id) |
+| `projects` | id, slug, name, portal_branding jsonb, portal_allowed_origins text[], created_at | unique (slug); slug matches `^[a-z0-9][a-z0-9-]{0,62}$`. Library mode and `sendhook init` address a project by slug (`default`). |
+| `api_keys` | id, project_id, key_hash, prefix, name, last_used_at, created_at, revoked_at | Key format `shk_` + base62(32 random bytes) + 6-char base62 CRC32 (ADR 0012); store SHA-256 only; unique (key_hash); show the key once |
+| `tenants` | id, project_id, external_id, name, metadata jsonb, created_at, updated_at | unique (project_id, external_id); unique (project_id, id) is the target of the tenant-pinning foreign keys below |
 | `event_types` | id, project_id, name, description, example_payload jsonb, created_at, archived_at | unique (project_id, name); name like `invoice.paid` (lowercase, dotted) |
-| `endpoints` | id, tenant_id, url, description, event_types text[], secret_encrypted, status, rate_limit_per_sec, disabled_reason, circuit_open_until, created_at, updated_at | status: `active` / `paused` / `disabled`; `https` required unless private URLs are allowed |
-| `messages` | id, project_id, tenant_id, event_type, payload jsonb, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null |
-| `deliveries` | id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id) |
-| `attempts` | id, delivery_id, attempt_no, started_at, duration_ms, request_headers jsonb, response_status, response_headers jsonb, response_body, error_code, error_message | response_body truncated to 4 KB; request_headers never include the signature secret |
-| `sessions` | id, kind, project_id, tenant_id, scope, token_hash, expires_at, created_at, revoked_at | kind: `admin` / `portal`; project_id and tenant_id are null for admin; unique (token_hash) |
-| `schema_migrations` | name, checksum, applied_at | Written by the migration runner only |
+| `endpoints` | id, project_id, tenant_id, url, description, event_types text[], secret_encrypted, status, rate_limit_per_sec, disabled_reason, circuit_open_until, created_at, updated_at | status: `active` / `paused` / `disabled`; `https` required unless private URLs are allowed; rate_limit_per_sec > 0 when set |
+| `messages` | id, project_id, tenant_id, event_type, payload jsonb, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null (partial index) |
+| `deliveries` | id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id); attempt_count ≥ 0 |
+| `attempts` | id, delivery_id, attempt_no, started_at, duration_ms, request_headers jsonb, response_status, response_headers jsonb, response_body, error_code, error_message | unique (delivery_id, attempt_no); attempt_no ≥ 1; response_body at most 4096 bytes (CHECK as a backstop to the app's truncation); request_headers never include the signature secret |
+| `sessions` | id, kind, project_id, tenant_id, scope, token_hash, expires_at, created_at, revoked_at | kind: `admin` / `portal`; a CHECK requires admin rows to have no project, tenant or scope and portal rows to have all three; unique (token_hash) |
+| `schema_migrations` | name, checksum, applied_at | Created and written by the migration runner only, not part of the Drizzle schema |
 
-Indexes:
+**Tenant isolation in the database (guarantee 3).** Child rows carry their tenant and use composite foreign keys, so the database itself refuses mismatched rows, even if application code has a bug:
+- `endpoints`, `messages` and portal `sessions` reference `tenants (project_id, id)`: their project must be their tenant's project.
+- `deliveries` reference `messages (tenant_id, id)` and `endpoints (tenant_id, id)`: a delivery can't pair one tenant's message with another tenant's endpoint.
+- Every foreign key cascades on delete. Deleting a project or tenant removes everything under it, including delivery history, and deleting an endpoint removes its deliveries and attempts.
+
+Indexes. Every foreign key column leads some index, so cascades and joins never scan a whole table. Because IDs are ULIDs, `(tenant_id, id)` also serves "newest first" lists, so no `created_at` index is needed.
 - `deliveries (next_attempt_at) WHERE status = 'pending'`: the queue scan
-- `deliveries (endpoint_id, status)` and `deliveries (tenant_id, created_at DESC)`
-- `messages (tenant_id, created_at DESC)`
-- `attempts (delivery_id, attempt_no)`
+- `deliveries (endpoint_id, status)`, `deliveries (tenant_id, id)`
+- `messages (tenant_id, id)` (unique, also a foreign-key target), `messages (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL` (unique)
+- `endpoints (tenant_id, id)` (unique, also a foreign-key target), `api_keys (project_id)`, `sessions (tenant_id)`
 
-Table settings: `deliveries` is a high-churn queue table. Its migration sets `fillfactor = 80`, which leaves room for HOT updates of the lease columns, and a tighter per-table autovacuum. Tune both from the k6 results.
+Table settings: `deliveries` is a high-churn queue table. Migration `0001_deliveries_storage` sets `fillfactor = 80`, which leaves room for HOT updates of the lease columns, and autovacuum thresholds of 2% instead of 20%. Tune both from the k6 results.
 
 **Secrets.** Endpoint secrets are encrypted with AES-256-GCM, because they must be decryptable to sign. Ciphertext format: `v1.<keyId>.<base64url(iv ‖ ciphertext ‖ tag)>`, with a random 12-byte IV and the row's `id` as additional authenticated data (so a ciphertext can't be copied to another row). Keys come from `SENDHOOK_ENCRYPTION_KEYS` (§10): the first key encrypts and every key decrypts, so a key can be rotated by adding a new first key. Never log or return secrets, except once on create or reveal.
 
 **Retention.** A scheduled job deletes messages, deliveries and attempts older than `SENDHOOK_RETENTION_DAYS` (default 30), in batches of about 1,000 rows per statement. Partitioning is an open question (§15).
 
-**Migrations.** drizzle-kit generates SQL from the Drizzle schema. The files are committed in `packages/db/migrations/` and shipped inside the `sendhook` package. The runner in `packages/db`:
-- takes `pg_advisory_lock`, so concurrent `migrate()` calls (several pods booting at once) run one at a time
-- applies each file in its own transaction and records its name and SHA-256 checksum in `sendhook.schema_migrations`
-- refuses to run if an applied migration's checksum has changed
+**Migrations** (ADRs 0003 and 0011).
+- **Generation:** `pnpm db:generate` runs drizzle-kit, which writes SQL into `packages/db/migrations/`, then embeds every file into `packages/db/src/migrations.generated.ts` with its SHA-256 checksum. The SQL ships as code, so operators' bundlers can't drop it. `pnpm db:check` fails if the generated module is out of date.
+- **Review:** generated SQL is read in review like any other code. Hand-written migrations come from `drizzle-kit generate --custom`.
 
-Migrations are never edited once released (from 0.1.0).
+The runner (`migrate(pool)` in `packages/db`):
+- takes a session-level `pg_advisory_lock` first, so concurrent calls (several pods booting at once) run one at a time; the schema and `schema_migrations` are created only while holding it
+- turns off the statement timeout for its own session while it works, and restores it before returning the connection to the pool
+- applies each migration in its own transaction, together with the row that records it, with `lock_timeout = 10s`; a failure rolls both back and raises `migration_failed` naming the migration
+- refuses to run anything if an applied migration's checksum has changed (`migration_checksum_mismatch`)
+- ignores migrations the database has but the code doesn't (a newer version already ran): that's normal during a rolling deploy
+
+Each migration runs inside a transaction, so statements that can't run in one (`CREATE INDEX CONCURRENTLY`) aren't supported yet. Migrations are never edited once released (from 0.1.0). Before that, generated SQL may be adjusted in review: `0000_init` creates the schema with `IF NOT EXISTS`, because the runner creates it first.
 
 **Supported Postgres:** 15 to 19, tested in the CI matrix. Compose uses 18. No extensions required.
 
@@ -149,11 +162,20 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 ## 6. REST API
 
 ### Conventions
-- JSON only. Auth: `Authorization: Bearer sk_…` (operator), `Bearer <portal token>` (portal), or the admin session cookie (admin).
-- Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and documented.
-- Lists: cursor pagination, `?limit=` (default 50, max 200) and `?cursor=`; the response includes `nextCursor`.
-- Timestamps in ISO 8601 UTC.
-- Request bodies are validated with Zod (`z.strictObject`, unknown fields rejected) through `fastify-type-provider-zod`. Every route declares a response schema, and only listed fields are serialized. OpenAPI is generated from those schemas and served at `/docs`.
+- JSON only: a body of any other type is 415 `unsupported_media_type`; malformed or empty JSON (and a `__proto__` key) is 400 `invalid_json`; a body over `SENDHOOK_MAX_PAYLOAD_BYTES` is 413 `payload_too_large`; an unknown route is 404 `not_found`.
+- Auth: `Authorization: Bearer shk_…` (operator API key, ADR 0012), `Bearer <portal token>` (portal), or the admin session cookie (admin). Every authentication failure is the same 401 `unauthorized` with `WWW-Authenticate: Bearer`, and it's checked before the body is read.
+- Every response carries `X-Request-Id` (`req_…`, the ID in the server's log lines; a client-sent one is ignored) and `X-Content-Type-Options: nosniff`. Operator API responses also send `Cache-Control: no-store`, since they carry tenant data and, on create and reveal, a signing secret.
+- Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and listed in the OpenAPI document. A 500 always goes out as `internal_error` with a generic message: the real code is logged, never returned.
+- Validation failures are 400 `validation_failed`, with `details.issues` giving each problem's path and message, never the rejected value.
+- Identifiers in paths: endpoints (and later messages and deliveries) by Sendhook's prefixed ID (`/v1/endpoints/ep_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
+- A single resource is a bare object. A list is `{"data": […], "nextCursor": "…" | null}`, paged with `?limit=` (1 to 200, default 50) and `?cursor=` (the previous page's `nextCursor`, opaque to clients; a cursor that wasn't returned by the API is 400 `invalid_cursor`). Paging is keyset-based, so items created while a client pages never shift or repeat.
+- Lists are newest first, ordered by ID. IDs are ULIDs, so that's creation order to the millisecond: items created in the same millisecond come in a stable but arbitrary order. The event-type catalog is the exception: it's alphabetical by name.
+- PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
+- Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
+- Strings can't contain the NUL character (U+0000), which Postgres can't store; that includes the strings and keys inside JSON values such as `examplePayload`.
+- Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
+- Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) by the server's own validator compiler, which reports `validation_failed` issues; `fastify-type-provider-zod` types the handlers and serializes responses. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI 3.1 document (`/docs/json`, browsable at `/docs`) is generated from them; a snapshot test fails on any unplanned change.
+- During a graceful shutdown, Fastify answers new requests with 503 and `Connection: close`, using its own body rather than the error envelope. Clients should retry any 503 or 5xx without a parseable envelope, as they would one from a proxy.
 
 ### Operator API
 
@@ -166,7 +188,7 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 | POST | `/v1/tenants/:tenantId/portal-sessions` | `{scope?}` → `{id, url, token, expiresAt}` |
 | DELETE | `/v1/portal-sessions/:id` | Revoke a portal session |
 | POST / GET | `/v1/tenants/:tenantId/endpoints` | Create (returns the secret once) / list |
-| GET / PATCH / DELETE | `/v1/endpoints/:id` | Read / update (url, description, eventTypes, status) / delete |
+| GET / PATCH / DELETE | `/v1/endpoints/:id` | Read / update (url, description, eventTypes, status) / delete. PATCH sets `status` to `active` or `paused` only: `disabled` is set by Sendhook (a 410 or auto-disable), and `active` re-enables. |
 | POST | `/v1/endpoints/:id/test` | Send a sample event of a chosen type |
 | POST | `/v1/endpoints/:id/reveal-secret` | Return the current secret |
 | POST | `/v1/endpoints/:id/rotate-secret` | New secret; the old one stays valid for 24 h (stretch) |
@@ -174,7 +196,8 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 | GET | `/v1/deliveries` | Filter by tenantId, endpointId, status, eventType, time |
 | GET | `/v1/deliveries/:id` | Delivery + all attempts |
 | POST | `/v1/deliveries/:id/replay` | Re-send one |
-| GET / POST / PATCH | `/v1/event-types` | Manage the catalog |
+| GET / POST | `/v1/event-types` | List / create the catalog (`{name, description?, examplePayload?}`; a repeated name is 409 `event_type_exists`) |
+| PATCH | `/v1/event-types/:name` | Update `description`, `examplePayload` or `archived` |
 | GET | `/healthz`, `/readyz`, `/metrics` | Liveness, readiness (DB + queue reachable), Prometheus |
 
 ### Portal API (`/portal/v1/*`)
@@ -276,9 +299,11 @@ interface Queue {
 ### Outbound HTTP and SSRF guard
 - All deliveries go through one undici `Agent` with `connect: { lookup, timeout: 3000 }`. The custom `lookup` resolves the hostname, checks **every** resolved address, and hands only checked addresses to the socket. The check and the connect therefore use the same IP, which prevents DNS rebinding. TLS still uses the hostname for SNI and certificate checks.
 - A DNS failure is a retryable network error. Nothing is sent (fail closed).
-- Blocked ranges (in `packages/core`, using `node:net` `BlockList`; IPv4-mapped IPv6 addresses are checked against the IPv4 rules):
+- Blocked ranges (`packages/core/src/validation.ts`, using `node:net` `BlockList`):
   - IPv4: 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
-  - IPv6: ::/128, ::1/128, ::ffff:0:0/96 (mapped), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64), 100::/64, 2001::/32 (Teredo), 2001:db8::/32, 2002::/16 (6to4), fc00::/7, fe80::/10, ff00::/8
+  - IPv6: ::/96 (unspecified, loopback, deprecated IPv4-compatible), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64), 100::/64, 2001::/32 (Teredo), 2001:db8::/32, 2002::/16 (6to4), fc00::/7, fe80::/10, fec0::/10 (deprecated site-local), ff00::/8
+  - IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are judged by the IPv4 address inside them: `BlockList` checks them against the IPv4 rules. There is deliberately **no** `::ffff:0:0/96` entry, because `BlockList` would then also match every plain IPv4 address (`8.8.8.8` included). The tests pin this behaviour.
+  - Anything that isn't an IP address counts as blocked (fail closed).
 - Check on endpoint create and update, and again at every send.
 - `SENDHOOK_ALLOW_PRIVATE_URLS=true` turns the guard off for local development only. Config validation rejects it when `NODE_ENV=production`.
 
@@ -320,26 +345,51 @@ On SIGTERM/SIGINT: stop claiming, wait for in-flight sends (up to 15 s), record 
 
 ## 10. Configuration
 
-Env vars are validated with Zod at startup in `packages/config`, failing fast with a clear message that never echoes secret values. Library options use the same schemas.
+Env vars are validated with Zod at startup in `packages/config` (`loadServerConfig`). Library options use the same schemas.
 
-| Var | Default | Purpose |
-| --- | --- | --- |
-| `DATABASE_URL` | required | Postgres connection (may be pooled) |
-| `SENDHOOK_DATABASE_DIRECT_URL` | unset | Direct, non-pooled connection for LISTEN/NOTIFY; without it, workers only poll |
-| `SENDHOOK_ROLE` | `all` | Server image only: `api`, `worker`, `scheduler` or `all` |
-| `SENDHOOK_QUEUE` | `postgres` | `postgres` or `redis` (redis after 0.1.0) |
-| `REDIS_URL` | required if queue=redis | Redis connection |
-| `SENDHOOK_ENCRYPTION_KEYS` | required | Comma-separated `<keyId>:<base64 of 32 bytes>`; the first key encrypts, all keys decrypt |
-| `SENDHOOK_PUBLIC_URL` | `http://localhost:8080` | Base URL for portal links |
-| `PORT` | `8080` | HTTP port (api role) |
-| `SENDHOOK_WORKER_CONCURRENCY` | `20` | In-flight sends per worker |
-| `SENDHOOK_ENDPOINT_CONCURRENCY` | `5` | In-flight sends per endpoint per worker |
-| `SENDHOOK_MAX_PAYLOAD_BYTES` | `262144` | Ingest limit |
-| `SENDHOOK_RETENTION_DAYS` | `30` | Data retention |
-| `SENDHOOK_ALLOW_PRIVATE_URLS` | `false` | Dev only: disables the SSRF guard; rejected when `NODE_ENV=production` |
-| `SENDHOOK_ADMIN_PASSWORD` | required when the api role runs | Single admin login; at least 16 characters |
-| `NODE_ENV` | `production` | Treated as production when unset |
-| `LOG_LEVEL` | `info` | pino level |
+Rules that apply to every variable:
+- **Fail fast, all at once.** One `config_invalid` error lists every problem, naming the variable and the rule it breaks, never the value.
+- **Empty means unset.** `PORT=` in an env file falls back to the default.
+- **Strict booleans.** Only `true` or `false`; `yes` and `1` are rejected, not coerced.
+- **No unknown `SENDHOOK_*` variables.** One that isn't in this table is an error, because it's almost always a typo that would otherwise be silently ignored.
+- **Secrets are redacted.** The database URL is held in a `Redacted` wrapper and the encryption keys inside a `SecretBox`, so logging or serializing the parsed config never prints them.
+- **Variables land with their feature.** A variable is accepted only once the code that reads it exists. The "Since" column says when each one arrives.
+
+| Var | Default | Since | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | required | M1 | Postgres connection, `postgres://` or `postgresql://` (may be pooled) |
+| `SENDHOOK_ENCRYPTION_KEYS` | required | M1 | Comma-separated `<keyId>:<base64 of 32 bytes>`. Key IDs match `[a-z0-9-]{1,32}`; the first key encrypts, all keys decrypt. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. |
+| `SENDHOOK_ROLE` | `all` | M1 | Server image only. M1 accepts `api` and `all` (which means the API). `worker` and `scheduler` arrive with those roles. |
+| `SENDHOOK_MIGRATE_ON_BOOT` | `true` | M1 | Run migrations (under the advisory lock) before the server starts |
+| `HOST` | `127.0.0.1` | M1 | Address to listen on. The Docker image sets `0.0.0.0`. |
+| `PORT` | `8080` | M1 | HTTP port (api role), 1 to 65535 |
+| `SENDHOOK_MAX_PAYLOAD_BYTES` | `262144` | M1 | Largest accepted request body, 1 KiB to 16 MiB |
+| `SENDHOOK_ALLOW_PRIVATE_URLS` | `false` | M1 | Dev only: disables the SSRF guard; rejected when `NODE_ENV=production` |
+| `NODE_ENV` | `production` | M1 | `production`, `development` or `test`. Treated as production when unset. |
+| `LOG_LEVEL` | `info` | M1 | pino level: `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `SENDHOOK_DATABASE_DIRECT_URL` | unset | M2 | Direct, non-pooled connection for LISTEN/NOTIFY; without it, workers only poll |
+| `SENDHOOK_WORKER_CONCURRENCY` | `20` | M2 | In-flight sends per worker |
+| `SENDHOOK_ENDPOINT_CONCURRENCY` | `5` | M3 | In-flight sends per endpoint per worker |
+| `SENDHOOK_RETENTION_DAYS` | `30` | M3 | Data retention |
+| `SENDHOOK_ADMIN_PASSWORD` | required when the api role runs | M4 | Single admin login; at least 16 characters |
+| `SENDHOOK_PUBLIC_URL` | `http://localhost:8080` | M5 | Base URL for portal links |
+| `SENDHOOK_QUEUE` | `postgres` | M7 | `postgres` or `redis` |
+| `REDIS_URL` | required if queue=redis | M7 | Redis connection |
+
+### CLI (`@sendhook/cli`, command `sendhook`)
+
+The CLI reads only `DATABASE_URL` (`loadCliConfig`). It usually shares an env file with the server, so the server's other settings are neither required nor checked.
+
+| Command | Does |
+| --- | --- |
+| `sendhook migrate` | Applies the embedded migrations, under the advisory lock, so it's safe to run from several places at once. Reports what it applied. |
+| `sendhook init [--slug <slug>] [--name <name>]` | Migrates, creates the project if no project has this slug (default `default`; the name defaults to the slug and is used only on create), then mints an API key. Running it again prints a new key for the same project. |
+| `sendhook worker` | M2: runs the delivery worker as its own process. |
+
+- **Output:** stdout carries the command's result and nothing else: for `init`, the API key on one line, so `KEY=$(sendhook init)` works. The key is shown only this once, because only its hash is stored. Progress, notes and an `audit:` line per security-relevant change go to stderr.
+- **Exit codes:** `0` success; `1` failure (bad configuration, database unreachable, migration failed); `2` wrong usage (unknown command or flag, invalid `--slug` or `--name`), which also prints the usage.
+- **Errors:** described in one line. Database errors are named by Postgres code and constraint only, never by message, so no query value, password or key reaches the terminal.
+- **Flags:** parsed strictly (`node:util` `parseArgs`), so a mistyped flag is an error, never ignored. Secrets come from the environment, never from flags, which would show up in `ps` and shell history.
 
 ---
 
@@ -373,13 +423,13 @@ The principles are in `CLAUDE.md` → Testing: integration tests first, behaviou
 - **Portal isolation:** a tenant-A session gets 404 on every tenant-B resource; expired, revoked, tampered or wrong-project tokens → 401; a `read` session can't mutate.
 - **Contract:** a snapshot of the generated OpenAPI document.
 - **Load (k6):** ingest throughput and end-to-end p50/p99, with all endpoints healthy and with one endpoint failing 100%. Record the hardware with the results.
-- **CI (GitHub Actions):** lint, typecheck, unit, integration, build and the contract check on every PR, plus CodeQL and zizmor. The Postgres matrix (15 to 19) and the Node matrix (22, 24, 26) run on `main` and before releases.
+- **CI (GitHub Actions):** format, lint, typecheck, unit, the migration check, knip, build and the integration tests (with the contract snapshot) on every PR, plus CodeQL and zizmor. The Postgres matrix (15 to 19) runs on `main`, weekly and on demand. Until the published packages are built (M6), CI runs on Node 26 only. The Node matrix (22, 24, 26) then tests the built packages.
 
 ---
 
 ## 12. Observability
 
-pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). Never log secrets, API keys, tokens or full payloads.
+pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines, and the `requestId` on every line written while serving a request. Errors are logged through an allow-list serializer: database errors keep only the SQL text (placeholders, no values) and Postgres's code, constraint, table and column, because Drizzle's message and Postgres's message and detail can quote the values a query used. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
 
 Prometheus metrics (prefix `sendhook_`): `events_ingested_total`, `delivery_attempts_total{result}`, `delivery_latency_seconds` (histogram, ingest → 2xx), `attempt_duration_seconds`, `queue_ready_depth`, `queue_scheduled_depth`, `circuit_open`, `dead_deliveries_total`. The Grafana dashboard JSON is committed in `deploy/`.
 
@@ -397,8 +447,11 @@ packages/
   sendhook/       the library, published as `sendhook`: send, management, worker, scheduler jobs, migrate
   core/           pure logic: signing, backoff, circuit breaker, classification, SSRF ranges, ids
   config/         Zod schemas for env vars and library options
+  contracts/      Zod schemas for the REST API (requests, responses, errors); validation,
+                  serialization and the OpenAPI document come from them
   db/             Drizzle schema, SQL migrations, migration runner, tenant-scoped data access
   queue/          Queue interface, PostgresQueue, RedisStreamsQueue
+  testing/        test harness: Postgres container per run, database per test file (no Sendhook deps)
   sdk/            @sendhook/sdk: REST client + verify()
   cli/            @sendhook/cli: init, migrate, worker
 load/             k6 scripts + results
@@ -406,10 +459,12 @@ deploy/           docker-compose.yml (Postgres, server, mock receiver; Prometheu
 docs/
   spec.md         this file
   decisions/      ADRs
+  plans/          milestone plans, with what each step decided
+  state.md        where the work stands; the hand-off between sessions
 ```
 
 - The delivery engine lives in `packages/sendhook`, so library mode and server mode run the same code. `apps/server` is a thin shell around it.
-- Published: `sendhook`, `@sendhook/sdk` and `@sendhook/cli`. Every other package is private and bundled into the published ones by tsdown. The migration SQL files ship inside `sendhook`.
+- Published: `sendhook`, `@sendhook/sdk` and `@sendhook/cli`. Every other package is private and bundled into the published ones by tsdown. The migrations ship inside `sendhook` as code, embedded at build time (ADR 0011).
 - Server mode ships as the Docker image.
 
 ---
@@ -418,12 +473,12 @@ docs/
 
 | # | Milestone | Done when |
 | --- | --- | --- |
-| 1 | **Skeleton.** pnpm 11 monorepo, Turborepo, TS 7 strict configs, Oxlint + Prettier, Vitest + Testcontainers harness, tsdown builds, hardened CI (lint, typecheck, test, build, CodeQL, zizmor), Dependabot, Compose (Postgres 18), config package, full Drizzle schema + first migration + migration runner, IDs, secret encryption, projects, API keys, tenants, event types, endpoint CRUD | CI green; a tenant and an endpoint can be created with curl |
+| 1 | **Skeleton.** pnpm 11 monorepo, Turborepo, TS 7 strict configs, Oxlint + Prettier + knip, Vitest + Testcontainers harness, hardened CI (lint, typecheck, test, build, CodeQL, zizmor; Node 26), Dependabot, Compose (Postgres 18), config package, full Drizzle schema + first migration + migration runner, IDs, secret encryption, projects, API keys, tenants, event types, endpoint CRUD through the operator REST API, the CLI (`init`, `migrate`) | CI green; a tenant and an endpoint can be created with curl |
 | 2 | **Happy path.** Ingest with the transactional write, PostgresQueue with LISTEN/NOTIFY, worker, undici sender with SSRF pinning, signing, attempts, mock receiver, library entry with `{ tx }` and the executor helpers | An event reaches only its tenant's endpoints; the signature verifies with a Standard Webhooks library |
 | 3 | **Reliability (Postgres).** Retries, dead-lettering, replay, idempotency, fencing tokens, circuit breaker, per-endpoint concurrency, graceful shutdown, retention, leader-elected scheduler jobs | All guarantee and chaos tests pass |
 | 4 | **Admin dashboard.** Login, overview, tenants, endpoints, events, delivery detail, dead letters with bulk replay, API keys, view-as-tenant, SSE, seed script | A stranger can find a failure and replay it without docs |
 | 5 | **Customer portal.** Sessions, Portal API, pages, branding, CSP, rate limits | A customer adds an endpoint, sees a failure and replays it; the isolation suite passes |
-| 6 | **Proof + launch.** Metrics, Grafana, k6 numbers, README, docs site, OSS files (LICENSE, CONTRIBUTING, SECURITY, Code of Conduct, issue templates), OpenSSF Scorecard, Docker image, demo, npm 0.1.0 via trusted publishing | README has real numbers; the demo works from a phone |
+| 6 | **Proof + launch.** Metrics, Grafana, k6 numbers, tsdown builds of the published packages and the Node 22/24/26 CI matrix against them, README, docs site, OSS files (LICENSE, CONTRIBUTING, SECURITY, Code of Conduct, issue templates), OpenSSF Scorecard, Docker image, demo, npm 0.1.0 via trusted publishing | README has real numbers; the demo works from a phone |
 | 7 | **Redis backend (0.2).** RedisStreamsQueue, retry mover, outbox sweeper, one test suite run against both backends | All chaos tests pass on both backends |
 | 8 | **Upgrades.** Rate limits, secret rotation, encryption-key rekey job, portal-react, RustRedisQueue, OpenTelemetry, per-endpoint FIFO, inbound mode | Each ships as a minor release |
 
