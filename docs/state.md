@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-06. Milestone 1 is done and merged; the three post-M1 small fixes are written on `fix/post-m1-review` (not committed yet); next is planning Milestone 2
+- Last updated: 2026-12-06. Milestone 2 is under way on the branch `m2/happy-path`: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, step 0 is committed, and step 1 (schema) is in progress
 
 ## Where we are
 
@@ -10,17 +10,15 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - **On GitHub:** https://github.com/nihar-hegde/sendhook (public). [Pull request #1](https://github.com/nihar-hegde/sendhook/pull/1) was merged on 2026-12-06 with **"Squash and merge"** (not the planned "Rebase and merge"), so `main` holds all of Milestone 1 as one commit, `4a71ddc Milestone 1: Skeleton (#1)`. After the merge, CI on `main` passed, including the Postgres 15–19 matrix.
 - **The per-step commits** (`56636e2` … `0af2e3b`, plus `aefa2ed` with step 11's notes) are no longer on any branch. They're kept by the **local** tag `m1-steps` (not pushed). Step 11's notes reached `main` in the follow-up PR `docs: milestone 1 wrap-up`, which also brought this file up to date.
 - **History was rewritten once, before the first push (2026-12-06):** from the core commit on, to drop a realistic-looking fake Stripe key from `packages/core/src/tokens.test.ts`, which GitHub push protection rejects. The pre-rewrite branch `backup/before-first-push` was deleted in the cleanup.
-- **Branches:** `main`, and the local branch `fix/post-m1-review` (see "Post-M1 fixes"). `m1/skeleton` (local and remote) and `backup/before-first-push` were deleted after their content was confirmed to be on `main`.
+- **Branches:** `main`, and the local branch `m2/happy-path` (renamed from `docs/m2-plan`, not pushed), which holds Milestone 2 one commit per step, as `m1/skeleton` did. `fix/post-m1-review` was deleted after the merge. `m1/skeleton` (local and remote) and `backup/before-first-push` were deleted after their content was confirmed to be on `main`.
 - **CodeQL:** its one alert (#1, `js/insufficient-password-hash` on `hashToken`) was dismissed as a false positive with the author's OK, citing ADR 0012: API keys are 256 random bits, hashed with SHA-256 for an indexed lookup. A real password (M4's admin password) must get a slow hash.
 - **Dependabot (2026-12-06):** the security PRs for minimatch (#2) and cross-spawn (#3) were merged. The other five alerts were in dev and test tooling only (esbuild via drizzle-kit; glob 10 and older minimatch via Testcontainers' archiver), and their parents pin the vulnerable versions, so Dependabot can't update them. They're fixed with pnpm `overrides` in `pnpm-workspace.yaml`, each checked against how its parent uses the package. A Testcontainers directory copy (the archiver path) was run by hand with the new versions. Drop an override once its parent ships a fixed range.
-- **Post-M1 fixes (2026-12-06), on `fix/post-m1-review`, uncommitted, waiting for the author's "commit it".** `pnpm check`, `pnpm test:integration` (84 tests) and `pnpm knip` pass.
+- **Post-M1 fixes (2026-12-06): merged** as [pull request #6](https://github.com/nihar-hegde/sendhook/pull/6), squashed into `70ce724` on `main`. `pnpm check`, `pnpm test:integration` (84 tests) and `pnpm knip` passed before the merge.
   - **`tenant.delete` audit action.** Deleting a tenant emits one audit event after the delete. `targetId` is the internal `ten_` ID and the new optional `externalId` is the operator's own ID (`cus_123`), because the `ten_` ID never appears in the API and can't be looked up after a delete. `tenants.delete` in `packages/db` now returns the deleted ID instead of a boolean. CLAUDE.md's audit list and spec §12 say so.
   - **Core purity lint.** The `packages/core/**` override in `.oxlintrc.json` now also bans `node:tls` and `node:dgram`, allows only `BlockList` and `isIP` from `node:net` (`allowImportNames`), and bans the globals `fetch`, `WebSocket`, `EventSource`, `setTimeout`, `setInterval` and `setImmediate`. Each was proved with a probe file, then the probe was deleted.
   - **SSRF ranges.** Cross-checked against the IANA IPv4 and IPv6 special-purpose registries. Added `192.88.99.0/24`, `::ffff:0:0:0/96` (IPv4-translated; not in the registry, added because it carries an IPv4 address), `100:0:0:1::/64`, `3fff::/20`, `5f00::/16`, and widened `2001::/32` to `2001::/23`. Spec §8 lists them.
-  - Suggested commits: `feat(sendhook): audit tenant deletes`, `build: tighten the core purity lint rule`, `fix(core): block the remaining non-global address ranges`, `docs: record the post-M1 fixes`. No changeset: no package is published yet.
-- **Next:**
-  1. Commit the post-M1 fixes and open a PR (when the author says so).
-  2. Plan Milestone 2 (the happy path: ingest, queue, worker, signing, SSRF-safe delivery) as `docs/plans/milestone-2-….md`, the same way as M1. Settle the M2 decisions in "Open items" first, as ADRs.
+- **Next:** work through the M2 plan's §6, one step at a time. The author approves each commit and each next step.
+- **The spec is ahead of the code in two places, on purpose, until M2's step 1 lands:** spec §4 says `messages.payload` is `text` and `deliveries` has `project_id` (ADRs 0013 and 0016); the schema still has `jsonb` and no such column.
 
 ## How we work
 
@@ -29,7 +27,8 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - Before committing: `pnpm check` must pass, plus `pnpm test:integration` when the step touches the database or the server.
 - At the end of each step: write its "Step N notes" in the plan, mark its row ✅ in §10, and update the spec, CLAUDE.md and ADRs if behaviour or decisions changed.
 - Ask before adding any dependency that isn't on CLAUDE.md's approved list. A required peer of an approved package was added in step 7 and recorded there (`openapi-types`).
-- Explain non-obvious choices. The author wants to understand every line.
+- Explain non-obvious choices. The author wants to understand every line. Explain in plain words first; a dense summary of the draft ADRs lost them on 2026-12-06.
+- **Who writes the code (the author's request, 2026-12-06):** Opus is the advisor. It writes each step's brief, reviews every diff and writes the security-critical parts. Sonnet subagents implement, tests first; Haiku takes mechanical work. The code should be clean, readable and free of repetition. The M2 plan's §6 spells this out per step.
 - After writing a step, inject a few real bugs to prove the tests catch them, then revert.
 
 ## Environment
@@ -53,18 +52,22 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - **Keep in step:** when Dependabot bumps the Compose Postgres image, update the default image in `packages/testing/src/global-setup.ts` to match.
 - **Ask the author:** M1 has no user-facing way to revoke an API key until the M4 admin API. `sendhook api-keys revoke` would close the gap.
 - **Spec §6 / CLAUDE.md:** rate-limiting authentication failures is still M5 (plan §12). API keys are 256-bit, so this is about load, not guessing.
-- **M2:** the published `.d.ts` for `sendhook`. oxc isolated declarations can't infer the contract types (`z.output<typeof schema>`). Choose between tsdown's `tsgo` declaration emit and explicit interfaces. `sendhook` stays `private: true` until then. The CLI's `worker` command arrives with the worker.
+- **M2:** the published `.d.ts` for `sendhook` is covered by draft ADR 0018. `sendhook` stays `private: true` until its build exists. The CLI's `worker` command arrives with the worker.
 - **M3:** deleting a tenant or endpoint cascades in one statement. With large delivery histories, that can hit the 10 s `statement_timeout`. Revisit with retention batching.
 
 **From the post-M1 review (2026-12-06).** Nothing here is a bug in M1's behaviour. Each item is either a small fix or a decision for M2.
 
 - **Small fixes:** done on `fix/post-m1-review` (see "Where we are").
-- **Decide as ADRs while writing the M2 plan** (M2 is the first milestone that writes the busy tables, and the schema is free to change only until 0.1.0):
-  - **Payload storage.** `jsonb` reorders keys and drops duplicate keys. Also, Fastify and `pg` parse JSON with `JSON.parse`, so integers above 2^53 lose precision before delivery. Keeping the raw body as text would deliver exactly what the operator sent.
-  - **IDs and partitioning** (spec §15): text ULIDs or UUIDv7 columns, and whether `attempts` is partitioned by time.
-  - **Scoping columns:** `deliveries` has no `project_id` (so a project-wide `GET /v1/deliveries` has no index to use), and `attempts` has no `tenant_id` (so portal reads join through `deliveries`).
-  - **Failed attempts in M2:** retries arrive in M3, so M2 needs a placeholder rule.
-  - **SSRF, IPv6 allow-list:** only `2000::/3` is global unicast, so allowing just that (minus the blocked ranges inside it) would fail closed when IANA carves out a new block, as it did with `5f00::/16`. It needs a second `BlockList` per family, because an IPv6 rule that contains `::ffff:0:0/96` also matches every IPv4 address. Decide with M2's DNS-time check.
-  - **Dependencies:** the `{ tx }` helper tests need Prisma, Kysely and postgres.js, none of which are on the approved list.
+- **M2 decisions: accepted by the author on 2026-12-06** ("go ahead with your recommendations for all 6"), including the two test-only dependencies and the Unlicense exception in ADR 0017.
+  - [0013](decisions/0013-payload-as-json-text.md): `messages.payload` is `text`, serialized once at ingest.
+  - [0014](decisions/0014-ids-stay-prefixed-ulid-text.md): IDs stay prefixed ULID `text`. `COLLATE "C"` is an M6 option if k6 says so.
+  - [0015](decisions/0015-no-partitioning-before-0-1-0.md): no partitioning in 0.1.0; an M6 k6 retention run can reopen it.
+  - [0016](decisions/0016-delivery-and-attempt-scoping-columns.md): `deliveries.project_id`; `attempts` is read only through its delivery.
+  - [0017](decisions/0017-transaction-helper-test-dependencies.md): `fromDrizzle`, `fromKysely`, `fromPostgresJs` and the raw `pg` client in M2; `fromPrisma` before 0.1.0, as its own proposal.
+  - [0018](decisions/0018-hand-written-public-types.md): hand-written public types with a compile-time check; `core` turns on `isolatedDeclarations` in M2's step 2.
+  - The evidence (the declaration spike, the npm facts) was gathered in the session scratchpad and isn't kept. Its results are in ADRs 0017 and 0018.
+- **Plan-level decisions** (the failure rule, attempt numbering, engine operations, paused endpoints and more) are D1 to D10 in the M2 plan's §2. The author confirmed all ten on 2026-12-06. D5 and D6 change `CLAUDE.md`, in steps 8 and 6.
+- **Still open for M3:** disabled endpoints' pending deliveries, and the maximum delivery age (both spec §15).
+- **SSRF, IPv6 allow-list:** only `2000::/3` is global unicast, so allowing just that (minus the blocked ranges inside it) would fail closed when IANA carves out a new block, as it did with `5f00::/16`. It needs a second `BlockList` per family, because an IPv6 rule that contains `::ffff:0:0/96` also matches every IPv4 address. Decide in M2's step 7 (the sender).
 - **Later (M4/M5):** set Fastify's `trustProxy` before the per-IP login rate limit. Give `/docs` (Swagger UI) a CSP. In the CLI's `run.ts`, an error from `pool.end()` can hide the original error.
 - **Repository:** the ruleset allows both rebase and squash merges, which is how PR #1 got squashed. Decide whether to keep both.

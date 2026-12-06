@@ -36,3 +36,9 @@ What becomes easier, what becomes harder, and what we give up.
 | [0010](0010-source-only-internal-packages.md) | Internal packages are source-only | Accepted |
 | [0011](0011-embedded-migrations.md) | Migrations are embedded in code | Accepted |
 | [0012](0012-api-key-format.md) | API key format: `shk_` + random body + checksum | Accepted |
+| [0013](0013-payload-as-json-text.md) | Event payloads are stored as JSON text, serialized once at ingest | Accepted |
+| [0014](0014-ids-stay-prefixed-ulid-text.md) | IDs stay prefixed ULIDs in `text` columns | Accepted |
+| [0015](0015-no-partitioning-before-0-1-0.md) | No table partitioning in 0.1.0 | Accepted |
+| [0016](0016-delivery-and-attempt-scoping-columns.md) | `deliveries` carries its project; `attempts` stays under its delivery | Accepted |
+| [0017](0017-transaction-helper-test-dependencies.md) | Transaction helpers in milestone 2: Kysely and postgres.js tested now, Prisma later | Accepted |
+| [0018](0018-hand-written-public-types.md) | Published packages declare their public types by hand | Accepted |

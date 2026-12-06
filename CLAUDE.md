@@ -45,7 +45,7 @@ Ingest (validate, then ONE transaction: the message plus one delivery per matchi
 | Quality | Oxlint (type-aware) · Prettier · Vitest 5 · Testcontainers (+ Toxiproxy module) · fast-check · k6 |
 | CI | GitHub Actions · CodeQL · zizmor · Dependabot |
 
-**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); `knip` (dev, finds unused files, exports and dependencies); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
+**Approved dependencies** (no need to ask): everything named in the table; the official `@fastify/*` plugins `swagger`, `swagger-ui`, `static`, `helmet`, `rate-limit` and `cookie`; the official Standard Webhooks library (tests only); `openapi-types` (types only, a required peer of `fastify-type-provider-zod`); `knip` (dev, finds unused files, exports and dependencies); `kysely` and `postgres` (tests only, for the transaction helpers; ADR 0017 also records `postgres`'s Unlicense as an exception to the license list); and, in the dashboard, React and the packages shadcn/ui components pull in. Anything else: see "Dependencies".
 
 ## Commands
 
@@ -120,6 +120,7 @@ packages/testing     test harness: one Postgres container per run, one database 
 **Style**
 - Files are `kebab-case.ts`, one concept per module. Tests sit next to the code: `*.test.ts` (unit), `*.int.test.ts` (integration).
 - A package's `exports` map is its public API. Anything exported from an entry point is a contract; keep internals unexported.
+- A published package writes its public types by hand as `interface`s. Its entry point never re-exports a type from `@sendhook/contracts` or `@sendhook/db`, and a compile-time check keeps the two in step (ADR 0018).
 - Comments explain *why* and invariants, not *what*. Link the spec section or ADR on non-obvious code.
 - No dead code, no commented-out code, no TODO without an issue link.
 - Logging: pino child loggers carry `messageId`, `deliveryId`, `endpointId` and `tenantId`. Secret-bearing paths are listed in pino `redact`. Levels: `error` = a human must act; `warn` = degraded but handled; `info` = lifecycle; `debug` = per-attempt detail.

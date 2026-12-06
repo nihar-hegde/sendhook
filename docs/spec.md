@@ -60,7 +60,7 @@ sessions               admin and portal login sessions
 
 Every table lives in the Postgres schema **`sendhook`**, never `public`, so library mode can't collide with the operator's own tables (`messages`, `tenants` and `endpoints` are common names).
 
-All timestamps are `timestamptz`, stored as UTC. IDs are prefixed ULIDs stored as `text`: `prj_`, `key_`, `ten_`, `evt_` (event type), `ep_`, `msg_`, `del_`, `att_`, `ses_`. They are generated in `packages/core` from `crypto.randomBytes`.
+All timestamps are `timestamptz`, stored as UTC. IDs are prefixed ULIDs stored as `text` (ADR 0014): `prj_`, `key_`, `ten_`, `evt_` (event type), `ep_`, `msg_`, `del_`, `att_`, `ses_`. They are generated in `packages/core` from `crypto.randomBytes`.
 
 The schema is defined in `packages/db/src/schema/`, one file per table. Status columns are `text` with a CHECK constraint built from the domain constants in `packages/core/src/domain.ts`, not Postgres enums, which are hard to change. ID columns are typed with the branded ID types, so a query can't mix up a tenant ID and an endpoint ID.
 
@@ -71,15 +71,16 @@ The schema is defined in `packages/db/src/schema/`, one file per table. Status c
 | `tenants` | id, project_id, external_id, name, metadata jsonb, created_at, updated_at | unique (project_id, external_id); unique (project_id, id) is the target of the tenant-pinning foreign keys below |
 | `event_types` | id, project_id, name, description, example_payload jsonb, created_at, archived_at | unique (project_id, name); name like `invoice.paid` (lowercase, dotted) |
 | `endpoints` | id, project_id, tenant_id, url, description, event_types text[], secret_encrypted, status, rate_limit_per_sec, disabled_reason, circuit_open_until, created_at, updated_at | status: `active` / `paused` / `disabled`; `https` required unless private URLs are allowed; rate_limit_per_sec > 0 when set |
-| `messages` | id, project_id, tenant_id, event_type, payload jsonb, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null (partial index) |
-| `deliveries` | id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id); attempt_count ≥ 0 |
+| `messages` | id, project_id, tenant_id, event_type, payload text, idempotency_key, created_at | unique (project_id, idempotency_key) where key is not null (partial index); `payload` is the exact JSON text delivered as the envelope's `data`, serialized once at ingest (ADR 0013) |
+| `deliveries` | id, project_id, message_id, endpoint_id, tenant_id, status, attempt_count, next_attempt_at, locked_until, locked_by, lock_token, last_attempt_at, created_at, updated_at | status: `pending` / `succeeded` / `failed` / `dead`; unique (message_id, endpoint_id); attempt_count ≥ 0 |
 | `attempts` | id, delivery_id, attempt_no, started_at, duration_ms, request_headers jsonb, response_status, response_headers jsonb, response_body, error_code, error_message | unique (delivery_id, attempt_no); attempt_no ≥ 1; response_body at most 4096 bytes (CHECK as a backstop to the app's truncation); request_headers never include the signature secret |
 | `sessions` | id, kind, project_id, tenant_id, scope, token_hash, expires_at, created_at, revoked_at | kind: `admin` / `portal`; a CHECK requires admin rows to have no project, tenant or scope and portal rows to have all three; unique (token_hash) |
 | `schema_migrations` | name, checksum, applied_at | Created and written by the migration runner only, not part of the Drizzle schema |
 
 **Tenant isolation in the database (guarantee 3).** Child rows carry their tenant and use composite foreign keys, so the database itself refuses mismatched rows, even if application code has a bug:
 - `endpoints`, `messages` and portal `sessions` reference `tenants (project_id, id)`: their project must be their tenant's project.
-- `deliveries` reference `messages (tenant_id, id)` and `endpoints (tenant_id, id)`: a delivery can't pair one tenant's message with another tenant's endpoint.
+- `deliveries` reference `messages (tenant_id, id)` and `endpoints (tenant_id, id)`: a delivery can't pair one tenant's message with another tenant's endpoint. They also reference `tenants (project_id, id)`, which pins `project_id` so project-wide lists can be indexed (ADR 0016).
+- `attempts` carry no scope column. An attempt has one parent, and it is only ever read through its delivery, whose scope is checked in the same statement (ADR 0016).
 - Every foreign key cascades on delete. Deleting a project or tenant removes everything under it, including delivery history, and deleting an endpoint removes its deliveries and attempts.
 
 Indexes. Every foreign key column leads some index, so cascades and joins never scan a whole table. Because IDs are ULIDs, `(tenant_id, id)` also serves "newest first" lists, so no `created_at` index is needed.
@@ -92,7 +93,7 @@ Table settings: `deliveries` is a high-churn queue table. Migration `0001_delive
 
 **Secrets.** Endpoint secrets are encrypted with AES-256-GCM, because they must be decryptable to sign. Ciphertext format: `v1.<keyId>.<base64url(iv ‖ ciphertext ‖ tag)>`, with a random 12-byte IV and the row's `id` as additional authenticated data (so a ciphertext can't be copied to another row). Keys come from `SENDHOOK_ENCRYPTION_KEYS` (§10): the first key encrypts and every key decrypts, so a key can be rotated by adding a new first key. Never log or return secrets, except once on create or reveal.
 
-**Retention.** A scheduled job deletes messages, deliveries and attempts older than `SENDHOOK_RETENTION_DAYS` (default 30), in batches of about 1,000 rows per statement. Partitioning is an open question (§15).
+**Retention.** A scheduled job deletes messages, deliveries and attempts older than `SENDHOOK_RETENTION_DAYS` (default 30), in batches of about 1,000 rows per statement. No table is partitioned in 0.1.0 (ADR 0015).
 
 **Migrations** (ADRs 0003 and 0011).
 - **Generation:** `pnpm db:generate` runs drizzle-kit, which writes SQL into `packages/db/migrations/`, then embeds every file into `packages/db/src/migrations.generated.ts` with its SHA-256 checksum. The SQL ships as code, so operators' bundlers can't drop it. `pnpm db:check` fails if the generated module is out of date.
@@ -153,7 +154,7 @@ interface SqlExecutor {
 }
 ```
 
-A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Helpers adapt the rest: `fromDrizzle(tx)`, `fromPrisma(tx)`, `fromKysely(trx)` and `fromPostgresJs(sql)`. Inside `{ tx }`, the library compiles its statements with Drizzle (`toSQL()`) and runs the text and params through the executor, so it never depends on the caller's ORM version. Each helper has an integration test for both commit and rollback. This option is the library mode's main advantage over a separate service.
+A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Helpers adapt the rest: `fromDrizzle(tx)`, `fromKysely(trx)` and `fromPostgresJs(sql)` from milestone 2, and `fromPrisma(tx)` before 0.1.0 (ADR 0017). The ingest statements bind only strings, so they don't depend on how a driver encodes other types. Inside `{ tx }`, the library compiles its statements with Drizzle (`toSQL()`) and runs the text and params through the executor, so it never depends on the caller's ORM version. Each helper has an integration test for both commit and rollback. This option is the library mode's main advantage over a separate service.
 
 **Worker and scheduler.** `startWorker()` also runs the scheduler jobs (retention; in Redis mode also the retry mover and outbox sweeper) whenever it holds the scheduler leader lock (`pg_try_advisory_lock`). Pass `{ scheduler: false }` to opt out. This way library mode needs no extra process, and two schedulers never run the same job at once.
 
@@ -172,7 +173,7 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 - Lists are newest first, ordered by ID. IDs are ULIDs, so that's creation order to the millisecond: items created in the same millisecond come in a stable but arbitrary order. The event-type catalog is the exception: it's alphabetical by name.
 - PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
 - Field names are camelCase. Timestamps are ISO 8601 in UTC with milliseconds (`2026-11-29T08:00:00.000Z`).
-- Strings can't contain the NUL character (U+0000), which Postgres can't store; that includes the strings and keys inside JSON values such as `examplePayload`.
+- Strings can't contain the NUL character (U+0000), which Postgres can't store; that includes the strings and keys inside JSON values such as `examplePayload`. An event's `payload` is the exception: it's stored as JSON text, where NUL is an ordinary escape sequence (ADR 0013).
 - Limits, enforced by the schemas: tenant `name` up to 256 characters; tenant `metadata` up to 50 keys, keys up to 40 characters, string values up to 500; `description` up to 500 characters; an endpoint's `eventTypes` up to 100 names, without repeats; endpoint URLs up to 2,048 characters.
 - Request params, queries and bodies are validated with Zod (`z.strictObject`, unknown fields rejected) by the server's own validator compiler, which reports `validation_failed` issues; `fastify-type-provider-zod` types the handlers and serializes responses. Every route declares a response schema, and only listed fields are serialized. The schemas live in `packages/contracts`, and the OpenAPI 3.1 document (`/docs/json`, browsable at `/docs`) is generated from them; a snapshot test fails on any unplanned change.
 - During a graceful shutdown, Fastify answers new requests with 503 and `Connection: close`, using its own body rather than the error envelope. Clients should retry any 503 or 5xx without a parseable envelope, as they would one from a proxy.
@@ -224,6 +225,7 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 - Secret format: `whsec_<base64 of 24 random bytes>`; the bytes after the prefix are the HMAC key.
 - During secret rotation, send two signatures separated by a space (`v1,old v1,new`).
 - Tests use the official Standard Webhooks test vectors and verify with their published libraries.
+- The body is the stored payload text spliced in as `data`. It's never re-parsed, so it's byte-identical on every retry of a message, and numbers keep the spelling the operator sent (ADR 0013).
 
 ---
 
@@ -489,7 +491,6 @@ docs/
 
 Decide each before 0.1.0 and record it as an ADR.
 
-- **Partitioning:** should `attempts` (and maybe `messages`) be partitioned by time, so retention drops whole partitions instead of deleting rows? This is hard to add after release.
 - **Maximum delivery age:** while a breaker is open no attempts are counted, so a delivery can stay pending for days. Should it be capped (e.g. `dead` after 72 h with `error_code = expired`)?
 - **Disabled endpoints:** what happens to their pending deliveries? Fail them now, or keep them so they can be replayed after re-enabling?
-- **ID storage:** keep prefixed ULID text, or store UUIDv7 in `uuid` columns and add prefixes only at the API edge? That would shrink the hottest indexes.
+Decided since this list was written: ID storage (ADR 0014) and partitioning (ADR 0015).
