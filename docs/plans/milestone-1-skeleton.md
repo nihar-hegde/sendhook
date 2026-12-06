@@ -1,6 +1,6 @@
 # Milestone 1 plan: Skeleton
 
-- Status: Approved 2026-11-29; in progress (see the §10 table for each step).
+- Status: Approved 2026-11-29. Steps 0–11 are done (2026-12-06); Milestone 1 lands on `main` with [pull request #1](https://github.com/nihar-hegde/sendhook/pull/1).
 - How to read it: the "Step N notes" record what each step actually built. Where they differ from the original plan in §1–§12 (names, files, a dropped or deferred piece), the notes win.
 - Date: 2026-11-29
 - Spec: §14 row 1. Rules: `CLAUDE.md`. Decisions: `docs/decisions/`.
@@ -382,6 +382,40 @@ Where the build differs from §6, and why:
   - `tokens.test.ts` keeps a Stripe-style `sk_live_…` key as a negative example.
   - The plan's `json.ts` is still deferred (step 2 notes), and so is `wait-for.ts` (above). Test factories ended up as `apps/server/src/test/build-test-app.ts` (step 7).
 - **Still open, as recorded in `docs/state.md`:** the published `.d.ts` approach (M2), the Node matrix and builds (M6), cascade deletes on large histories (M3), and API key revoke before M4.
+
+## Step 11 notes (2026-12-06)
+
+- **Pushed to GitHub** (https://github.com/nihar-hegde/sendhook, public), with the author's choices:
+  - `main` holds only the first commit. All Milestone 1 work is on `m1/skeleton`, in [pull request #1](https://github.com/nihar-hegde/sendhook/pull/1), to be merged with "Rebase and merge".
+  - Before the first push, history from the core commit on was rewritten once, to replace a realistic-looking fake Stripe key in `tokens.test.ts`. GitHub push protection rejects such keys. The row now builds the key at runtime. Nothing else changed, and the old commits are on the local branch `backup/before-first-push`.
+- **The first real CI run is green:** `check`, `integration`, `codeql` and zizmor, plus GitGuardian (an app on the author's account).
+  - CodeQL's one alert (`js/insufficient-password-hash` on `hashToken`) is a false positive by design: 256-bit random keys, SHA-256 for indexed lookup (ADR 0012). It was dismissed with the author's OK.
+- **Fresh clone from GitHub** (`m1/skeleton` at `0af2e3b`, in a scratch folder):
+  - `pnpm install --frozen-lockfile`, `pnpm check` (143 unit tests), `pnpm db:check`, `pnpm knip` and `pnpm build` (no tasks yet) pass.
+  - `pnpm test` passes: 226 tests in 17 files.
+- **The "Done when" demo, run from the fresh clone:**
+  - `pnpm sendhook init` printed only the key.
+  - `POST /v1/tenants` returned 201.
+  - `POST /v1/tenants/cus_123/endpoints` returned 201 with its `whsec_` secret.
+  - `GET` on that endpoint returned 200 without the secret.
+  - SIGTERM shut the server down cleanly. The container and volume were removed afterwards.
+- **GitHub settings,** applied through the API with the author's OK and each read back:
+  - **Ruleset "Main Protect V1"** (the author's): narrowed from every branch (`~ALL`) to the default branch.
+    - Before, it blocked deleting any branch, so merged branches, Dependabot's included, couldn't be cleaned up.
+    - It keeps "no deletion" and "no force push", and adds:
+      - linear history
+      - pull requests required (0 approvals, since a sole maintainer can't approve their own PR; conversations must be resolved; merge methods rebase and squash)
+      - required checks `check`, `integration` and `codeql`, each pinned to the GitHub Actions app (`integration_id` 15368), so another app can't satisfy them with a same-named status
+    - zizmor isn't required: it only runs when `.github/` changes, and other PRs would wait forever for it.
+  - **Turned on:** Dependabot alerts and security updates, private vulnerability reporting, and "require actions pinned to a full-length commit SHA" (`$/` counts as pinned, which is why step 9 uses it).
+  - **Merge methods:** rebase and squash only (no merge commits), and merged branches are deleted automatically.
+  - **Already right:** secret scanning with push protection, and read-only default workflow permissions.
+  - **Not turned on (optional):** generic-pattern secret scanning (it would flag the tests' fake connection strings), secret validity checks, and an allow-list of actions.
+- **Still to happen:**
+  - The first run under the SHA-pinning policy is the next push.
+  - Dependabot's version updates start once `.github/dependabot.yml` is on `main`, after the merge.
+  - The Postgres 15–19 matrix runs on that push to `main`.
+- **Milestone 1 "Done when":** CI green ✓ (on PR #1), fresh clone ✓, curl demo ✓. The milestone is complete when PR #1 is merged.
 
 ---
 
@@ -843,7 +877,7 @@ Each step is one reviewable commit with a Conventional Commit message. It's veri
 | 8 | ✅ **Done; see "Step 8 notes".** **cli:** migrate, init + test 14 | the curl demo from "Done when" | `feat(cli): migrate and init commands` |
 | 9 | ✅ **Done; see "Step 9 notes".** **CI:** workflows, Dependabot, PR template | `zizmor` locally; the first CI run green | `ci: lint, typecheck, test, build, CodeQL and zizmor` |
 | 10 | ✅ **Done; see "Step 10 notes".** **Docs** (each piece also lands with its step). **CLAUDE.md:** layout with `contracts` and `testing`; commands (`format:check`, `db:check`, `knip`, `sendhook`); the core rule (`node:crypto` allowed, time and randomness as parameters); one `SendhookError` class; the approved list gains D9. **Spec:** §4 (`projects.slug`, `shk_` key format, extra indexes, cascade rule, embedded migrations); §6 (route identifiers, PATCH status values, list and PATCH conventions); §10 (`HOST`, `SENDHOOK_MIGRATE_ON_BOOT`; admin password and public URL marked as arriving in M4/M5); §13 (new packages). **ADRs:** 0010 (source-only internal packages), 0011 (embedded migrations, supersedes part of 0003), 0012 (API key format) | the docs cross-check (spec references resolve; no contradictions) | `docs: record milestone 1 decisions` |
-| 11 | **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |
+| 11 | ✅ **Done; see "Step 11 notes".** **Final check:** fresh clone → `pnpm install && pnpm check && pnpm test`; the curl demo; list the manual GitHub settings for the author | everything in "Done when" | none |
 
 Steps 2–3 and step 9 don't depend on each other, but they're small and should be reviewed in order, so they run in this session one after another.
 

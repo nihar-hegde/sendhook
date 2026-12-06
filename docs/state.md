@@ -2,30 +2,20 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-06, pushed to GitHub; Milestone 1 open as a pull request into `main`
+- Last updated: 2026-12-06. Milestone 1 is done and merged; next is planning Milestone 2
 
 ## Where we are
 
-- **Milestone 1 (Skeleton)**, executed one step at a time from [`plans/milestone-1-skeleton.md`](plans/milestone-1-skeleton.md) §10. Each step's decisions are in that file's "Step N notes".
-- **On GitHub:** https://github.com/nihar-hegde/sendhook (public). `main` holds only the first commit (spec, rules, ADRs, plan). All Milestone 1 work is on branch `m1/skeleton`, in a pull request into `main` (find it with `gh pr list`). It gets merged with "Rebase and merge" once CI is green and step 11's settings are in, so every commit below lands on `main` unchanged.
-- **History was rewritten once, before the first push (2026-12-06), and never again after it:** from the core commit on, to drop a realistic-looking fake Stripe key from `packages/core/src/tokens.test.ts`, which GitHub push protection rejects. Nothing else changed, but every commit from step 2 on got a new ID (below). The old commits are kept on the local branch `backup/before-first-push`; delete it after the merge.
-- **Committed:**
-
-  | Step | Commit | What |
-  | --- | --- | --- |
-  | 0 | none | Toolchain spike (see "Step 0 results") |
-  | 1 | `56636e2 chore: scaffold monorepo tooling` | pnpm, Turborepo, TS, Oxlint, Prettier, Vitest, Compose, Changesets |
-  | 2 | `35f2eb4 feat(core): …` | errors, IDs, tokens, secret-box, validation |
-  | 3 | `8e3f0df feat(config): …` | env parsing → `ServerConfig` |
-  | 4 | `9f4ea32 feat(db): …` | schema, embedded migrations, runner, Testcontainers harness |
-  | 5 | `8024ace feat(contracts): REST API schemas` | Zod request/response/error schemas |
-  | 6 | `16102d2 feat(sendhook): management services` | services in `packages/sendhook`; scoped data access in `packages/db` |
-  | 7 | `342cd03 feat(tests): …` | the operator API server in `apps/server` with its tests (the subject names only the tests; the author kept it) |
-  | 8 | `433f3b8 feat(cli): migrate and init commands` | the `sendhook` CLI in `packages/cli` |
-  | 9 | `84bb932 ci: lint, typecheck, test, build, CodeQL and zizmor` | CI workflows, Dependabot, PR template, knip |
-  | 10 | `593f243 docs: update milestone 1 plan and state notes; …` | the docs pass (see "Step 10 notes") |
-
-- **Next:** watch the pull request's first CI run (`check`, `integration`, CodeQL, zizmor), and fix whatever fails on the branch. Then step 11: a fresh-clone check (`pnpm install && pnpm check && pnpm test`), the curl demo, and the manual GitHub settings under "Map" below, for the author. Then merge with "Rebase and merge", and Milestone 1 is done.
+- **Milestone 1 (Skeleton) is done.** It ran one step at a time from [`plans/milestone-1-skeleton.md`](plans/milestone-1-skeleton.md) §10; each step's decisions are in that file's "Step N notes".
+- **On GitHub:** https://github.com/nihar-hegde/sendhook (public). [Pull request #1](https://github.com/nihar-hegde/sendhook/pull/1) was merged on 2026-12-06 with **"Squash and merge"** (not the planned "Rebase and merge"), so `main` holds all of Milestone 1 as one commit, `4a71ddc Milestone 1: Skeleton (#1)`. After the merge, CI on `main` passed, including the Postgres 15–19 matrix.
+- **The per-step commits** (`56636e2` … `0af2e3b`, plus `aefa2ed` with step 11's notes) are no longer on any branch. They're kept by the **local** tag `m1-steps` (not pushed). Step 11's notes reached `main` in the follow-up PR `docs: milestone 1 wrap-up`, which also brought this file up to date.
+- **History was rewritten once, before the first push (2026-12-06):** from the core commit on, to drop a realistic-looking fake Stripe key from `packages/core/src/tokens.test.ts`, which GitHub push protection rejects. The pre-rewrite branch `backup/before-first-push` was deleted in the cleanup.
+- **Branches:** only `main`. `m1/skeleton` (local and remote) and `backup/before-first-push` were deleted after their content was confirmed to be on `main`.
+- **CodeQL:** its one alert (#1, `js/insufficient-password-hash` on `hashToken`) was dismissed as a false positive with the author's OK, citing ADR 0012: API keys are 256 random bits, hashed with SHA-256 for an indexed lookup. A real password (M4's admin password) must get a slow hash.
+- **Dependabot (2026-12-06):** the security PRs for minimatch (#2) and cross-spawn (#3) were merged. The remaining alerts (esbuild via drizzle-kit; glob 10 and older minimatch via Testcontainers' archiver; cross-spawn's issues are Windows-only) are dev and test tooling only. Dependabot couldn't open PRs for esbuild and glob, because their parent packages pin them. Still to decide: pnpm `overrides`, or dismiss them as "dev-only, not reachable" with that reason.
+- **Next:**
+  1. Small fixes from the post-M1 review (see "Open items"): a `tenant.delete` audit action; core's lint purity rule for globals; the SSRF range cross-check.
+  2. Plan Milestone 2 (the happy path: ingest, queue, worker, signing, SSRF-safe delivery) as `docs/plans/milestone-2-….md`, the same way as M1. Settle the M2 decisions in "Open items" first, as ADRs.
 
 ## How we work
 
@@ -45,12 +35,12 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - Throwaway checks go in a temporary file inside the repo (they need workspace imports) and are deleted afterwards.
 - Accept an intended OpenAPI change with `pnpm vitest run --project integration apps/server/src/test/openapi.int.test.ts -u`, then review the diff.
 
-## Map of what exists (for step 11)
+## Map of what exists (end of Milestone 1)
 
 - **Packages:** core, config, contracts, db, testing (internal, source-only); `sendhook` and `@sendhook/cli` (private until release, no build yet); `apps/server`.
 - **CI:** `.github/workflows/ci.yml` (`check`, `integration`, `postgres`), `codeql.yml`, `zizmor.yml` and `.github/actions/setup`. Branch protection should require `check`, `integration` and `codeql`.
 - **CLI:** `pnpm sendhook init | migrate`. `init` prints only the key on stdout.
-- **Manual GitHub settings for step 11** (plan §8): a ruleset on `main` (require PRs, the `check`, `integration` and `codeql` checks, and linear history; block force pushes and deletion), secret scanning with push protection, Dependabot alerts and security updates, private vulnerability reporting, read-only default workflow permissions, and "require actions pinned to SHAs".
+- **GitHub settings** (applied in step 11): the ruleset "Main Protect V1" on the default branch (no deletion or force push, linear history, PRs with resolved conversations, required checks `check`, `integration` and `codeql` from GitHub Actions); secret scanning with push protection; Dependabot alerts and security updates; private vulnerability reporting; read-only workflow token; SHA-pinned actions required; rebase and squash merges only; branches deleted on merge.
 
 ## Open items and follow-ups
 
@@ -60,3 +50,18 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - **Spec §6 / CLAUDE.md:** rate-limiting authentication failures is still M5 (plan §12). API keys are 256-bit, so this is about load, not guessing.
 - **M2:** the published `.d.ts` for `sendhook`. oxc isolated declarations can't infer the contract types (`z.output<typeof schema>`). Choose between tsdown's `tsgo` declaration emit and explicit interfaces. `sendhook` stays `private: true` until then. The CLI's `worker` command arrives with the worker.
 - **M3:** deleting a tenant or endpoint cascades in one statement. With large delivery histories, that can hit the 10 s `statement_timeout`. Revisit with retention batching.
+
+**From the post-M1 review (2026-12-06).** Nothing here is a bug in M1's behaviour. Each item is either a small fix or a decision for M2.
+
+- **Small fixes, before or alongside M2:**
+  - Deleting a tenant cascades into deleting its endpoints, but no audit line is written, while CLAUDE.md requires one for every endpoint delete. Proposal: a `tenant.delete` audit action. This changes the CLAUDE.md audit list, so it needs the author's OK.
+  - Core's purity lint rule bans imports only. Add `no-restricted-globals` (`fetch`, `setTimeout`, `setInterval`), and ban `node:net` sockets, `node:tls` and `node:dgram`.
+  - The SSRF blocklist lacks some newer non-global ranges: `3fff::/20` (RFC 9637), `5f00::/16` (RFC 9602) and `192.88.99.0/24`. Cross-check against the IANA special-purpose registries before M2's DNS-time check.
+- **Decide as ADRs while writing the M2 plan** (M2 is the first milestone that writes the busy tables, and the schema is free to change only until 0.1.0):
+  - **Payload storage.** `jsonb` reorders keys and drops duplicate keys. Also, Fastify and `pg` parse JSON with `JSON.parse`, so integers above 2^53 lose precision before delivery. Keeping the raw body as text would deliver exactly what the operator sent.
+  - **IDs and partitioning** (spec §15): text ULIDs or UUIDv7 columns, and whether `attempts` is partitioned by time.
+  - **Scoping columns:** `deliveries` has no `project_id` (so a project-wide `GET /v1/deliveries` has no index to use), and `attempts` has no `tenant_id` (so portal reads join through `deliveries`).
+  - **Failed attempts in M2:** retries arrive in M3, so M2 needs a placeholder rule.
+  - **Dependencies:** the `{ tx }` helper tests need Prisma, Kysely and postgres.js, none of which are on the approved list.
+- **Later (M4/M5):** set Fastify's `trustProxy` before the per-IP login rate limit. Give `/docs` (Swagger UI) a CSP. In the CLI's `run.ts`, an error from `pool.end()` can hide the original error.
+- **Repository:** the ruleset allows both rebase and squash merges, which is how PR #1 got squashed. Decide whether to keep both.
