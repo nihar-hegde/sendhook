@@ -24,6 +24,9 @@ describe("isBlockedAddress", () => {
     ["172.31.255.255", true],
     ["172.32.0.0", false],
     ["192.0.2.1", true],
+    ["192.88.98.255", false],
+    ["192.88.99.1", true],
+    ["192.88.100.0", false],
     ["192.168.1.1", true],
     ["198.18.0.1", true],
     ["198.51.100.7", true],
@@ -45,6 +48,23 @@ describe("isBlockedAddress", () => {
     ["2002:7f00:1::", true],
     ["64:ff9b::a00:1", true],
     ["100::1", true],
+    ["100:0:0:1::1", true],
+    ["100:0:0:2::1", false],
+    // 2001::/23 is blocked whole, not only Teredo (2001::/32). The next /23 is real
+    // global unicast space.
+    ["2001:2::1", true],
+    ["2001:10::1", true],
+    ["2001:1ff:ffff::1", true],
+    ["2001:200::1", false],
+    ["3fff::1", true],
+    ["3fff:fff:ffff::1", true],
+    ["3fff:1000::1", false],
+    ["5eff:ffff::1", false],
+    ["5f00::1", true],
+    ["5f01::1", false],
+    // IPv4-translated (`::ffff:0:a.b.c.d`) carries an IPv4 address, like NAT64.
+    ["::ffff:0:127.0.0.1", true],
+    ["::ffff:0:8.8.8.8", true],
     // IPv4-mapped IPv6 is judged by the IPv4 address inside it.
     ["::ffff:127.0.0.1", true],
     ["::ffff:7f00:1", true],

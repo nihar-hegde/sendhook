@@ -172,6 +172,25 @@ describe("tenants", () => {
     ).toEqual([]);
   });
 
+  it("records one tenant.delete audit event when a tenant is deleted", async () => {
+    await request("POST", "/v1/tenants", { id: "cus_audited_delete" });
+    await request("POST", "/v1/tenants/cus_audited_delete/endpoints", {
+      url: "https://example.com/hooks",
+    });
+
+    await request("DELETE", "/v1/tenants/cus_audited_delete");
+
+    const event = t.audit.at(-1);
+    expect(event?.targetId.startsWith("ten_")).toBe(true);
+    expect(event).toEqual({
+      action: "tenant.delete",
+      actor: operator.caller.actor,
+      projectId: operator.caller.projectId,
+      targetId: anyString,
+      externalId: "cus_audited_delete",
+    });
+  });
+
   it("accepts a tenant ID of the maximum length, 256 characters, in the path", async () => {
     const id = `c${"x".repeat(255)}`;
     expect((await request("POST", "/v1/tenants", { id })).statusCode).toBe(201);

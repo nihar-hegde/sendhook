@@ -92,7 +92,7 @@ packages/testing     test harness: one Postgres container per run, one database 
 
 - This is the full layout. Each package and app appears with the milestone that needs it (spec §14); `docs/state.md` lists what exists today.
 - Dependency direction: `core` ← `config`, `contracts`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
-- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
+- `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this: restricted imports, plus the `fetch`, `WebSocket`, `EventSource` and timer globals). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
 
@@ -172,7 +172,7 @@ Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These ar
 - Containers: multi-stage build, non-root user, no secrets in images or layers, healthcheck on `/healthz`.
 
 **Logging and alerting** (A09)
-- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure). Services emit these through the `audit` sink passed to `createServices`, after the change is committed, so every entry point is covered.
+- Emit an audit log line (`audit: true`, actor, action, target) for API key create/revoke, endpoint create/update/delete, tenant delete (one line, which stands for the endpoints deleted with it), secret reveal/rotate, replay, portal session create/revoke and admin login (success and failure). Services emit these through the `audit` sink passed to `createServices`, after the change is committed, so every entry point is covered.
 - When a change adds a failure mode someone should be alerted to, add a metric for it (spec §12).
 
 **Supply chain and integrity** (A03, A08): see "Dependencies" and "CI and release". Released migrations are immutable, and the runner verifies their checksums.

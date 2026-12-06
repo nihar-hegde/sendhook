@@ -50,7 +50,7 @@ export function createServices(options: ServicesOptions): Services {
   return {
     projects: createProjectService(options.db),
     apiKeys: createApiKeyService(options.db, options.audit),
-    tenants: createTenantService(options.db),
+    tenants: createTenantService(options.db, options.audit),
     eventTypes: createEventTypeService(options.db),
     endpoints: createEndpointService(options),
   };

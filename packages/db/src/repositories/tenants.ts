@@ -36,8 +36,11 @@ export interface TenantRepository {
     externalId: string,
     changes: TenantChanges,
   ): Promise<TenantRow | undefined>;
-  /** Deletes the tenant and, by cascade, everything under it. */
-  delete(externalId: string): Promise<boolean>;
+  /**
+   * Deletes the tenant and, by cascade, everything under it. Returns the deleted tenant's
+   * ID, or `undefined` when no tenant has this external ID.
+   */
+  delete(externalId: string): Promise<TenantId | undefined>;
 }
 
 /**
@@ -143,7 +146,7 @@ export function projectTenants(
         .delete(tenants)
         .where(byExternalId(externalId))
         .returning({ id: tenants.id });
-      return deleted.length > 0;
+      return deleted[0]?.id;
     },
   };
 }

@@ -146,8 +146,48 @@
               {
                 "name": "fastify",
                 "message": "packages/core is pure: no HTTP server."
+              },
+              {
+                "name": "node:tls",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:dgram",
+                "message": "packages/core is pure: no I/O."
+              },
+              {
+                "name": "node:net",
+                "allowImportNames": ["BlockList", "isIP"],
+                "message": "packages/core is pure: from node:net, only BlockList and isIP."
               }
             ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "packages/core is pure: no network access."
+          },
+          {
+            "name": "WebSocket",
+            "message": "packages/core is pure: no network access."
+          },
+          {
+            "name": "EventSource",
+            "message": "packages/core is pure: no network access."
+          },
+          {
+            "name": "setTimeout",
+            "message": "packages/core is pure: take time as an argument."
+          },
+          {
+            "name": "setInterval",
+            "message": "packages/core is pure: take time as an argument."
+          },
+          {
+            "name": "setImmediate",
+            "message": "packages/core is pure: take time as an argument."
           }
         ]
       }
