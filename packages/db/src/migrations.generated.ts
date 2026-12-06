@@ -15,4 +15,9 @@ export const migrations: readonly Migration[] = [
     checksum: "6feb249b8ef7bd3b56bb4d498589044a28b6398f4d87e00cf2f8d647fb6f1021",
     sql: "-- The deliveries table is also the Postgres queue (spec §8), so each row is updated\n-- several times: claimed, recorded, rescheduled.\n--\n-- fillfactor 80 leaves free space on every page. A lease update (locked_until, locked_by,\n-- lock_token) touches no indexed column, so with room on the page Postgres can make it a\n-- HOT update and skip writing every index.\n--\n-- The tighter autovacuum thresholds clean up dead row versions after 2% of the table\n-- changes, instead of the default 20%. On a busy queue the default lets bloat build up.\nALTER TABLE \"sendhook\".\"deliveries\" SET (\n  fillfactor = 80,\n  autovacuum_vacuum_scale_factor = 0.02,\n  autovacuum_analyze_scale_factor = 0.02\n);\n",
   },
+  {
+    name: "0002_payload_text_delivery_project",
+    checksum: "fb57a45655dcb161d87355390565d148ede21cc453264d953126131b8501d78f",
+    sql: "-- messages.payload becomes text (ADR 0013). Payloads already stored as jsonb are kept as\n-- their JSON text: Postgres writes each one out as the text it prints today.\n--\n-- deliveries gets project_id (ADR 0016). It is NOT NULL and needs no backfill, because\n-- nothing has created delivery rows before this migration; the first code that inserts\n-- them arrives in the same milestone.\nALTER TABLE \"sendhook\".\"messages\" ALTER COLUMN \"payload\" SET DATA TYPE text;--> statement-breakpoint\nALTER TABLE \"sendhook\".\"deliveries\" ADD COLUMN \"project_id\" text NOT NULL;--> statement-breakpoint\nALTER TABLE \"sendhook\".\"deliveries\" ADD CONSTRAINT \"deliveries_tenant_fk\" FOREIGN KEY (\"project_id\",\"tenant_id\") REFERENCES \"sendhook\".\"tenants\"(\"project_id\",\"id\") ON DELETE cascade ON UPDATE no action;",
+  },
 ];

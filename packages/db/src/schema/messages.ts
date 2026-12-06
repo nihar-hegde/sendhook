@@ -1,12 +1,6 @@
-import type { JsonValue, MessageId, ProjectId, TenantId } from "@sendhook/core";
+import type { MessageId, ProjectId, TenantId } from "@sendhook/core";
 import { sql } from "drizzle-orm";
-import {
-  foreignKey,
-  jsonb,
-  text,
-  unique,
-  uniqueIndex,
-} from "drizzle-orm/pg-core";
+import { foreignKey, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { createdAt } from "./columns.ts";
 import { sendhook } from "./sendhook-schema.ts";
 import { tenants } from "./tenants.ts";
@@ -19,7 +13,8 @@ export const messages = sendhook.table(
     projectId: text().$type<ProjectId>().notNull(),
     tenantId: text().$type<TenantId>().notNull(),
     eventType: text().notNull(),
-    payload: jsonb().$type<JsonValue>().notNull(),
+    /** The exact JSON text delivered as `data`, serialized once at ingest (ADR 0013). */
+    payload: text().notNull(),
     idempotencyKey: text(),
     createdAt: createdAt(),
   },

@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Step 0 is done; step 1 is in progress.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 and 1 are done; step 1 waits for the author to approve its commit (notes in §9).
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -212,7 +212,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | # | Step | Built by | Verify | Commit |
 | --- | --- | --- | --- | --- |
 | 0 | ✅ **Done 2026-12-06.** **Decisions.** ADRs 0013 to 0018 accepted, spec and `CLAUDE.md` updated, this plan | Opus | read-through | `docs: accept the milestone 2 decisions and add its plan` |
-| 1 | **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
+| 1 | ✅ **Done 2026-12-06** (notes in §9). **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
 | 2 | **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
 | 3 | **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
 | 4 | **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
@@ -246,3 +246,52 @@ Steps 3 and 6 don't depend on steps 4 and 5, so their subagents can run at the s
 - **`CLAUDE.md`:** the engine operations (D5), the dependency direction (D6), `isolatedDeclarations` in core, the `mock-receiver` script, the repo layout for `packages/queue` and `apps/mock-receiver`. Each lands with its step.
 - **`docs/spec.md`:** §6 (the routes as built), §8 (D2, D7, D8 and the option names), §10 (the two variables and the `worker` role), §13 (the layout).
 - **`docs/state.md`:** after every step.
+
+---
+
+## 9. Step notes
+
+### Step 1 notes (2026-12-06)
+
+A Sonnet subagent built this from Opus's brief. Opus read the diff and the SQL, ran the checks, and did the bug round.
+
+**What changed**
+
+- `messages.payload` is now `text`: the exact JSON text a webhook delivers as `data` (ADR 0013).
+- `deliveries` has `project_id` (not null). The new foreign key `deliveries_tenant_fk` ties `(project_id, tenant_id)` to `tenants (project_id, id)`, so a delivery can't claim a project its tenant isn't in (ADR 0016).
+- Migration `0002_payload_text_delivery_project` holds three statements, all written by drizzle-kit. Only its header comment is hand-written.
+- No index on `project_id` yet. ADR 0016 adds `(project_id, id)` with the first project-wide list.
+
+**Things worth knowing**
+
+- **No backfill.** `project_id` is added as `NOT NULL` with no default. That works because no code has ever inserted a delivery; the first that does arrives in step 4.
+- **Old payloads survive.** Checked by hand on Postgres 18.7: migrations `0000` and `0001`, one message with a `jsonb` payload, then `0002`. The column became `text` and the row kept its JSON the way Postgres prints `jsonb` (`{"a": 1.0, "b": 1, "s": "é", "big": 12345678901234567890}`: keys reordered, spaces added, the 20-digit integer intact). This isn't kept as a test, because no released version could have written a message.
+- **The new key has to cascade.** With `ON DELETE RESTRICT` instead, deleting a tenant fails, even though the message and endpoint keys remove the same deliveries. The bug round showed this.
+
+**Tests**
+
+- One new test in `packages/db/src/schema.int.test.ts`: `refuses a delivery whose project doesn't match its tenant's project`. It failed before the schema change ("Expected the promise to reject") and passes after.
+- The test helper `createMessage` now writes the payload as a JSON string, and the two delivery inserts pass `projectId`.
+
+**Bug round** (each bug put into the migration, the tests run, then the files restored and compared with a backup)
+
+| Injected bug | Caught by |
+| --- | --- |
+| The migration doesn't add the new foreign key | The new test |
+| The new foreign key restricts instead of cascading | `deletes a tenant's endpoints, messages, deliveries and attempts with it, and nothing else` |
+| The migration file is edited without re-embedding it | `pnpm db:check` |
+| `payload` is left as `jsonb` | **Nothing in this step** |
+
+The last row is a known gap, left open on purpose. No code reads or writes a payload yet apart from the test helper, and a database-level test for it would assert the same thing that tests 9 and 11 (the end-to-end signature and large-integer tests) assert later. **To do in the step that lands those tests: repeat this injection and confirm they fail.**
+
+**One line outside `packages/db`**
+
+- `packages/cli/src/cli.int.test.ts` expected `Applied 2 migrations`. With a third migration, `sendhook init` prints `Applied 3 migrations: …`, so that test failed.
+- It now matches `/Applied \d+ migrations/`, so the next migration doesn't break it again. The author chose the pattern over changing 2 to 3.
+- The brief had limited the subagent to `packages/db`, and the session's permission check refused its edit of that file. Opus made the edit after the author's OK. Lesson for later briefs: search for files outside the package that the change breaks, and name them.
+
+**Checks**
+
+- `pnpm check`: passes (160 unit tests). `pnpm db:check`: passes. `pnpm knip`: clean.
+- `pnpm test:integration`: 85 passed (84 before this step, plus the new test).
+- No changeset: `packages/db` is internal. No spec change: spec §4 already described both columns.
