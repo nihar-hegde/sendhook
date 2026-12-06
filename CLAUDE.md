@@ -99,7 +99,7 @@ packages/testing     test harness: one Postgres container per run, one database 
 ## Code conventions
 
 **TypeScript**
-- `strict`, plus `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `verbatimModuleSyntax` and `erasableSyntaxOnly`. Add `isolatedDeclarations` in published packages. Module resolution `nodenext`.
+- `strict`, plus `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `verbatimModuleSyntax` and `erasableSyntaxOnly`. Add `isolatedDeclarations` in published packages, and in `packages/core`, whose types they expose (ADR 0018). Module resolution `nodenext`.
 - Erasable syntax only: no `enum`, `namespace` or constructor parameter properties. Use `as const` objects and string-literal unions.
 - No `any`: use `unknown` and parse. No `!` or `as` in production code unless a comment proves it safe. Use `@ts-expect-error` with a reason; never `@ts-ignore`.
 - Make `switch` statements on unions exhaustive with an `assertNever` default.

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { base62Alphabet, bytesToBigInt, encodeBigInt } from "./encoding.ts";
+import { SendhookError } from "./errors.ts";
 import { secureRandomBytes, type RandomBytes } from "./random.ts";
 
 export interface TokenOptions {
@@ -63,6 +64,30 @@ const endpointSecretBytes = 24;
 export function generateEndpointSecret(options: TokenOptions = {}): string {
   const key = (options.random ?? secureRandomBytes)(endpointSecretBytes);
   return `${endpointSecretPrefix}${Buffer.from(key).toString("base64")}`;
+}
+
+/**
+ * The HMAC key bytes inside an endpoint secret. Only `generateEndpointSecret` writes
+ * these, so anything that doesn't parse is corrupt data. It is refused rather than used:
+ * signing with a short or empty key would make signatures forgeable. The message never
+ * contains the secret.
+ */
+export function endpointSecretKey(secret: string): Uint8Array {
+  const encoded = secret.slice(endpointSecretPrefix.length);
+  const key = Buffer.from(encoded, "base64");
+  // Node's decoder silently skips bad characters, so require a lossless round trip.
+  const isCanonical = key.toString("base64") === encoded;
+  if (
+    !secret.startsWith(endpointSecretPrefix) ||
+    !isCanonical ||
+    key.length < endpointSecretBytes
+  ) {
+    throw new SendhookError(
+      "internal_error",
+      "The endpoint signing secret is malformed.",
+    );
+  }
+  return key;
 }
 
 function apiKeyChecksum(body: string): string {

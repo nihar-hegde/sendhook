@@ -3,13 +3,18 @@
 
 export { assertNever } from "./assert-never.ts";
 
+export { nextDeliveryStatus } from "./delivery-outcome.ts";
+export type { AttemptResult } from "./delivery-outcome.ts";
+
 export {
+  attemptErrorCodes,
   deliveryStatuses,
   endpointStatuses,
   portalScopes,
   sessionKinds,
 } from "./domain.ts";
 export type {
+  AttemptErrorCode,
   DeliveryStatus,
   EndpointStatus,
   JsonValue,
@@ -46,12 +51,22 @@ export type {
   TenantId,
 } from "./ids.ts";
 
+export {
+  buildWebhookBody,
+  serializePayload,
+  serializeRequestPayload,
+} from "./payload.ts";
+export type { WebhookBodyInput } from "./payload.ts";
+
 export type { RandomBytes } from "./random.ts";
 
 export { Redacted } from "./redacted.ts";
 
 export { SecretBox } from "./secret-box.ts";
 export type { EncryptionKey, SecretBoxOptions } from "./secret-box.ts";
+
+export { signWebhook } from "./signing.ts";
+export type { SignWebhookInput, WebhookHeaders } from "./signing.ts";
 
 export {
   apiKeyDisplayPrefix,

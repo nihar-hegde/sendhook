@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 and 1 are done; step 1 waits for the author to approve its commit (notes in §9).
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 and 1 are done and committed. Step 2 is done and waits for the author to approve its commit. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -213,7 +213,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | --- | --- | --- | --- | --- |
 | 0 | ✅ **Done 2026-12-06.** **Decisions.** ADRs 0013 to 0018 accepted, spec and `CLAUDE.md` updated, this plan | Opus | read-through | `docs: accept the milestone 2 decisions and add its plan` |
 | 1 | ✅ **Done 2026-12-06** (notes in §9). **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
-| 2 | **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
+| 2 | ✅ **Done 2026-12-06** (notes in §9). **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
 | 3 | **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
 | 4 | **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
 | 5 | **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
@@ -295,3 +295,69 @@ The last row is a known gap, left open on purpose. No code reads or writes a pay
 - `pnpm check`: passes (160 unit tests). `pnpm db:check`: passes. `pnpm knip`: clean.
 - `pnpm test:integration`: 85 passed (84 before this step, plus the new test).
 - No changeset: `packages/db` is internal. No spec change: spec §4 already described both columns.
+
+### Step 2 notes (2026-12-06)
+
+A Sonnet subagent built this from Opus's function signatures. Opus read every line, tidied a few things, ran the checks and did the bug round.
+
+**What `packages/core` gained**
+
+| File | What it does |
+| --- | --- |
+| `signing.ts` | `signWebhook({ id, body, secret, now? })` returns the three Standard Webhooks headers. One function returns all three, so the timestamp that is signed and the one that is sent can't differ. |
+| `tokens.ts` | `endpointSecretKey` (internal) reads the key out of a `whsec_` secret. It refuses a secret with no prefix, with base64 that doesn't round-trip, or with a key under 24 bytes. |
+| `json-source.ts` (internal) | `parseJsonKeepingNumbers` parses JSON but keeps each number as the text it was written as. |
+| `payload.ts` | `serializePayload` (library path), `serializeRequestPayload` (REST path) and `buildWebhookBody`. |
+| `delivery-outcome.ts` | `nextDeliveryStatus(result, attemptsLeft)`: the outcome table of spec §8. |
+| `domain.ts` | The five attempt error codes. |
+| `errors.ts` | `validationFailed` takes an optional `cause`. |
+
+**Choices made here**
+
+- **`attemptsLeft`, not an attempt number and a maximum.** A replay keeps counting attempt numbers (spec §8), so comparing the number with a fixed maximum would kill a replayed delivery on its first failure. The caller says how many tries are left; M3 decides how a replay refills that.
+- **The function returns only a status.** Waiting between tries, 429's `Retry-After` and disabling an endpoint on 410 are M3.
+- **One secret per signature.** Spec §7's two signatures during a rotation need a second stored secret, and the schema has one.
+- **The body's `timestamp` has milliseconds** (`Date.toISOString()`), like the Standard Webhooks example. The spec's example showed whole seconds and now shows milliseconds. `webhook-timestamp` is the time of each try, so it and the signature change between retries while the body doesn't.
+- **A malformed stored secret is `internal_error`.** Only `generateEndpointSecret` writes secrets, so a bad one is corrupt data, and signing with a short key would make signatures forgeable.
+- **No JSON source access means `internal_error`.** Failing loudly is better than quietly rounding a customer's number.
+- **The library path follows `JSON.stringify`'s rules** (ADR 0013): `NaN` and `Infinity` become `null`, a `Date` becomes its ISO string, and `undefined` members are dropped. Only a value that can't be written at all is refused.
+
+**The signing test vector**
+
+- The official JavaScript library's test file only signs and verifies its own output, and the spec's example doesn't state its secret (both read on 2026-12-06). So there is no official fixed vector to copy.
+- The unit test uses one known-answer vector. Its secret is the one the official library's tests use, and Opus computed the expected signature separately with `node:crypto` before writing the brief.
+- Test 9 (a later step) verifies our signatures with the official library itself. Spec §7 now says this.
+
+**Isolated declarations in core (ADR 0018): the five fixes**
+
+- `errors.ts`: `errorCodes` lost `satisfies Record<string, number>`. `SendhookError.status` is typed `number` and is assigned from that object, so a wrong value still fails to compile.
+- `validation.ts`: the three exported patterns are annotated `RegExp`.
+- `redacted.ts`: the `util.inspect` guard is now added with `Object.defineProperty` in a static block of the class. A normal `[inspectSymbol]() {}` method fails with TS9038 even when the constant is typed `unique symbol` (probed). `Redacted` had no test, so `redacted.test.ts` was added and passed **before** the change.
+
+**Tests:** 64 new unit tests (160 → 224): signing 7, payload 19, outcome table 34, `Redacted` 4.
+
+**Bug round** (each bug put in, the tests run, then `packages/core/src` compared with a backup)
+
+| Injected bug | Caught by |
+| --- | --- |
+| The timestamp is signed in milliseconds | The vector test and the rounding test |
+| Numbers are parsed as plain numbers | Five table rows and the number property |
+| The body builder re-parses the payload | The exact-body test |
+| A 410 is retried like any other status | Two table rows |
+| `Redacted` loses its `util.inspect` guard | `redacted.test.ts` |
+| A secret with a stray character is accepted | **Nothing at first.** Node's decoder skips the character, and the only bad-base64 row was also too short. Added the row `has a stray character after a valid key`, then confirmed it fails with the bug in place. |
+
+**What Opus changed in review**
+
+- The outcome test states both expected statuses for each group. Before, it recomputed the retry rule, which repeats the code under test.
+- The `Redacted` guard moved from a statement after the class into a static block, so the class's behaviour is all in its body.
+- Import order, two over-long comments, and the note about `satisfies` moved into the doc block.
+
+**Worth knowing**
+
+- The subagent wrote the tests first but didn't run them before the code existed. The bug round is the evidence that they can fail.
+- `catchError` is now copied in three core test files. Step 3 (the test kit) should give it one home.
+
+**Docs:** spec §7 (timestamps, the test sentence) and §8 (the error codes); `CLAUDE.md` (isolated declarations in core).
+
+**Checks:** `pnpm check` passes (224 unit tests). `pnpm knip` is clean. `pnpm test:integration` passes (85).
