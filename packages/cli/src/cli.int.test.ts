@@ -63,7 +63,8 @@ describe("sendhook init", () => {
 
     expect(exitCode).toBe(0);
     expect(stdout).toMatch(/^shk_[0-9A-Za-z]{49}\n$/);
-    expect(stderr).toContain("Applied 2 migrations");
+    // The count grows with every migration, so only its shape is checked.
+    expect(stderr).toMatch(/Applied \d+ migrations/);
     expect(stderr).toContain("audit: api_key.create key_");
     // The key itself appears on stdout only, never in the notes.
     expect(stderr).not.toContain(stdout.trim());

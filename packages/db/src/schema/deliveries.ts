@@ -3,6 +3,7 @@ import {
   type DeliveryId,
   type EndpointId,
   type MessageId,
+  type ProjectId,
   type TenantId,
 } from "@sendhook/core";
 import { sql } from "drizzle-orm";
@@ -25,6 +26,7 @@ import {
 import { endpoints } from "./endpoints.ts";
 import { messages } from "./messages.ts";
 import { sendhook } from "./sendhook-schema.ts";
+import { tenants } from "./tenants.ts";
 
 /**
  * One per message × matching endpoint. In Postgres mode this table is also the queue
@@ -35,6 +37,7 @@ export const deliveries = sendhook.table(
   "deliveries",
   {
     id: text().$type<DeliveryId>().primaryKey(),
+    projectId: text().$type<ProjectId>().notNull(),
     messageId: text().$type<MessageId>().notNull(),
     endpointId: text().$type<EndpointId>().notNull(),
     tenantId: text().$type<TenantId>().notNull(),
@@ -51,8 +54,14 @@ export const deliveries = sendhook.table(
     updatedAt: updatedAt(),
   },
   (table) => [
-    // Both keys include tenant_id, so the database refuses a delivery that pairs one
-    // tenant's message with another tenant's endpoint (guarantee 3).
+    // The message and endpoint keys include tenant_id, so the database refuses a delivery
+    // that pairs one tenant's message with another tenant's endpoint (guarantee 3). The
+    // tenant key pins project_id, so project-wide lists can be indexed later (ADR 0016).
+    foreignKey({
+      name: "deliveries_tenant_fk",
+      columns: [table.projectId, table.tenantId],
+      foreignColumns: [tenants.projectId, tenants.id],
+    }).onDelete("cascade"),
     foreignKey({
       name: "deliveries_message_fk",
       columns: [table.tenantId, table.messageId],

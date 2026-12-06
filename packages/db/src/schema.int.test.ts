@@ -103,7 +103,7 @@ async function createMessage(tenant: typeof tenants.$inferSelect) {
       projectId: tenant.projectId,
       tenantId: tenant.id,
       eventType: "invoice.paid",
-      payload: { invoiceId: "inv_1" },
+      payload: '{"invoiceId":"inv_1"}',
     })
     .returning();
   if (message === undefined) throw new Error("insert returned nothing");
@@ -161,6 +161,7 @@ describe("schema", () => {
       const error = await rejectionOf(
         db.insert(deliveries).values({
           id: newId("del"),
+          projectId: project.id,
           messageId: messageOfB.id,
           endpointId: endpointOfA.id,
           tenantId,
@@ -168,6 +169,28 @@ describe("schema", () => {
       );
       expect(postgresError(error)).toMatchObject({ code: "23503", constraint });
     }
+  });
+
+  it("refuses a delivery whose project doesn't match its tenant's project", async () => {
+    const tenant = await createTenant((await createProject()).id);
+    const endpoint = await createEndpoint(tenant);
+    const message = await createMessage(tenant);
+    const otherProject = await createProject();
+
+    const error = await rejectionOf(
+      db.insert(deliveries).values({
+        id: newId("del"),
+        projectId: otherProject.id,
+        messageId: message.id,
+        endpointId: endpoint.id,
+        tenantId: tenant.id,
+      }),
+    );
+
+    expect(postgresError(error)).toMatchObject({
+      code: "23503",
+      constraint: "deliveries_tenant_fk",
+    });
   });
 
   it("deletes a tenant's endpoints, messages, deliveries and attempts with it, and nothing else", async () => {
@@ -182,6 +205,7 @@ describe("schema", () => {
       const deliveryId = newId("del");
       await db.insert(deliveries).values({
         id: deliveryId,
+        projectId: project.id,
         messageId: message.id,
         endpointId: endpoint.id,
         tenantId: tenant.id,

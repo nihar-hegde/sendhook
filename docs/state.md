@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-06. Milestone 2 is under way on the branch `m2/happy-path`: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, step 0 is committed, and step 1 (schema) is in progress
+- Last updated: 2026-12-06. Milestone 2 is under way on the branch `m2/happy-path`: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, step 0 is committed, and step 1 (schema) is done in the working tree and waits for the author to approve its commit
 
 ## Where we are
 
@@ -17,8 +17,8 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - **`tenant.delete` audit action.** Deleting a tenant emits one audit event after the delete. `targetId` is the internal `ten_` ID and the new optional `externalId` is the operator's own ID (`cus_123`), because the `ten_` ID never appears in the API and can't be looked up after a delete. `tenants.delete` in `packages/db` now returns the deleted ID instead of a boolean. CLAUDE.md's audit list and spec §12 say so.
   - **Core purity lint.** The `packages/core/**` override in `.oxlintrc.json` now also bans `node:tls` and `node:dgram`, allows only `BlockList` and `isIP` from `node:net` (`allowImportNames`), and bans the globals `fetch`, `WebSocket`, `EventSource`, `setTimeout`, `setInterval` and `setImmediate`. Each was proved with a probe file, then the probe was deleted.
   - **SSRF ranges.** Cross-checked against the IANA IPv4 and IPv6 special-purpose registries. Added `192.88.99.0/24`, `::ffff:0:0:0/96` (IPv4-translated; not in the registry, added because it carries an IPv4 address), `100:0:0:1::/64`, `3fff::/20`, `5f00::/16`, and widened `2001::/32` to `2001::/23`. Spec §8 lists them.
-- **Next:** work through the M2 plan's §6, one step at a time. The author approves each commit and each next step.
-- **The spec is ahead of the code in two places, on purpose, until M2's step 1 lands:** spec §4 says `messages.payload` is `text` and `deliveries` has `project_id` (ADRs 0013 and 0016); the schema still has `jsonb` and no such column.
+- **Next:** the author approves the step 1 commit, `feat(db): payload as text and a project on deliveries`. After that, step 2 (core). The author approves each commit and each next step.
+- **M2 step 1, uncommitted in the working tree:** migration `0002_payload_text_delivery_project`, the two schema files, the embedded migrations, one new schema test, and one line in `packages/cli/src/cli.int.test.ts` (it now matches `/Applied \d+ migrations/` instead of a fixed count, the author's choice). The code now matches spec §4 (`messages.payload` is `text`; `deliveries` has `project_id`). `pnpm check`, `pnpm db:check`, `pnpm knip` and `pnpm test:integration` (85 tests) all pass. Details: the plan's §9, "Step 1 notes".
 
 ## How we work
 
@@ -28,7 +28,7 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - At the end of each step: write its "Step N notes" in the plan, mark its row ✅ in §10, and update the spec, CLAUDE.md and ADRs if behaviour or decisions changed.
 - Ask before adding any dependency that isn't on CLAUDE.md's approved list. A required peer of an approved package was added in step 7 and recorded there (`openapi-types`).
 - Explain non-obvious choices. The author wants to understand every line. Explain in plain words first; a dense summary of the draft ADRs lost them on 2026-12-06.
-- **Who writes the code (the author's request, 2026-12-06):** Opus is the advisor. It writes each step's brief, reviews every diff and writes the security-critical parts. Sonnet subagents implement, tests first; Haiku takes mechanical work. The code should be clean, readable and free of repetition. The M2 plan's §6 spells this out per step.
+- **Who writes the code (the author's request, 2026-12-06):** Opus is the advisor. It writes each step's brief, reviews every diff and writes the security-critical parts. Sonnet subagents implement, tests first; Haiku takes mechanical work. A subagent's edit outside the files its brief names can be refused by the permission check, and Opus then asks the author instead of making that edit itself. So a brief should name every file the change can break (search for dependents first). The code should be clean, readable and free of repetition. The M2 plan's §6 spells this out per step.
 - After writing a step, inject a few real bugs to prove the tests catch them, then revert.
 
 ## Environment
@@ -67,6 +67,7 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - [0018](decisions/0018-hand-written-public-types.md): hand-written public types with a compile-time check; `core` turns on `isolatedDeclarations` in M2's step 2.
   - The evidence (the declaration spike, the npm facts) was gathered in the session scratchpad and isn't kept. Its results are in ADRs 0017 and 0018.
 - **Plan-level decisions** (the failure rule, attempt numbering, engine operations, paused endpoints and more) are D1 to D10 in the M2 plan's §2. The author confirmed all ten on 2026-12-06. D5 and D6 change `CLAUDE.md`, in steps 8 and 6.
+- **Carry into the step that lands tests 9 and 11:** in step 1's bug round, leaving `payload` as `jsonb` was caught by nothing. Repeat that injection there and confirm the end-to-end tests fail.
 - **Still open for M3:** disabled endpoints' pending deliveries, and the maximum delivery age (both spec §15).
 - **SSRF, IPv6 allow-list:** only `2000::/3` is global unicast, so allowing just that (minus the blocked ranges inside it) would fail closed when IANA carves out a new block, as it did with `5f00::/16`. It needs a second `BlockList` per family, because an IPv6 rule that contains `::ffff:0:0/96` also matches every IPv4 address. Decide in M2's step 7 (the sender).
 - **Later (M4/M5):** set Fastify's `trustProxy` before the per-IP login rate limit. Give `/docs` (Swagger UI) a CSP. In the CLI's `run.ts`, an error from `pool.end()` can hide the original error.
