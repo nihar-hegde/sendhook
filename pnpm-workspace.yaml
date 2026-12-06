@@ -61,6 +61,20 @@ allowBuilds:
   # The postinstall only checks for an incompatible version. Pulled in through
   # Testcontainers' Docker client (gRPC).
   protobufjs: false
+# Security overrides for transitive dev and test dependencies whose parents pin a vulnerable
+# version, so Dependabot can't update them (open alerts, 2026-12-06). None of them runs in the
+# server. Each was checked against how its parent uses it. Drop an entry once the parent
+# ships a fixed range.
+overrides:
+  # drizzle-kit depends on @esbuild-kit/esm-loader, which pins esbuild ~0.18 (GHSA: dev
+  # server reads, <= 0.24.2). drizzle-kit's bundles never load @esbuild-kit, so the
+  # version only has to install.
+  "@esbuild-kit/core-utils>esbuild": ^0.25.12
+  # Testcontainers' archiver: archiver-utils calls only `glob.sync`, which glob 14 keeps.
+  # This also drops glob 10's minimatch 9 and cross-spawn.
+  "archiver-utils>glob": ^14.0.6
+  # Testcontainers' archiver: readdir-glob uses only `{ Minimatch }`, which minimatch 11 exports.
+  "readdir-glob>minimatch": ^11.0.10
 # Fail on incompatible engines and unmet peer dependencies instead of warning.
 engineStrict: true
 strictPeerDependencies: true

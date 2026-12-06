@@ -2,7 +2,7 @@
 
 The hand-off note between Claude Code sessions. **Read it first in a new session. Update it at the end of every turn that changes anything** (code, docs, decisions, commits, the next step). It records *where we are*. The *why* lives in the plan's step notes, the spec and the ADRs, so link to them instead of copying.
 
-- Last updated: 2026-12-06. Milestone 1 is done and merged; next is planning Milestone 2
+- Last updated: 2026-12-06. Milestone 1 is done and merged; dev-dependency security overrides added; next is planning Milestone 2
 
 ## Where we are
 
@@ -12,7 +12,7 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - **History was rewritten once, before the first push (2026-12-06):** from the core commit on, to drop a realistic-looking fake Stripe key from `packages/core/src/tokens.test.ts`, which GitHub push protection rejects. The pre-rewrite branch `backup/before-first-push` was deleted in the cleanup.
 - **Branches:** only `main`. `m1/skeleton` (local and remote) and `backup/before-first-push` were deleted after their content was confirmed to be on `main`.
 - **CodeQL:** its one alert (#1, `js/insufficient-password-hash` on `hashToken`) was dismissed as a false positive with the author's OK, citing ADR 0012: API keys are 256 random bits, hashed with SHA-256 for an indexed lookup. A real password (M4's admin password) must get a slow hash.
-- **Dependabot (2026-12-06):** the security PRs for minimatch (#2) and cross-spawn (#3) were merged. The remaining alerts (esbuild via drizzle-kit; glob 10 and older minimatch via Testcontainers' archiver; cross-spawn's issues are Windows-only) are dev and test tooling only. Dependabot couldn't open PRs for esbuild and glob, because their parent packages pin them. Still to decide: pnpm `overrides`, or dismiss them as "dev-only, not reachable" with that reason.
+- **Dependabot (2026-12-06):** the security PRs for minimatch (#2) and cross-spawn (#3) were merged. The other five alerts were in dev and test tooling only (esbuild via drizzle-kit; glob 10 and older minimatch via Testcontainers' archiver), and their parents pin the vulnerable versions, so Dependabot can't update them. They're fixed with pnpm `overrides` in `pnpm-workspace.yaml`, each checked against how its parent uses the package. A Testcontainers directory copy (the archiver path) was run by hand with the new versions. Drop an override once its parent ships a fixed range.
 - **Next:**
   1. Small fixes from the post-M1 review (see "Open items"): a `tenant.delete` audit action; core's lint purity rule for globals; the SSRF range cross-check.
   2. Plan Milestone 2 (the happy path: ingest, queue, worker, signing, SSRF-safe delivery) as `docs/plans/milestone-2-….md`, the same way as M1. Settle the M2 decisions in "Open items" first, as ADRs.
