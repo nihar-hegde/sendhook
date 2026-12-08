@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0, 1 and 2 are done and committed. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 3 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -12,12 +12,12 @@
 3. This works by hand (with `SENDHOOK_ALLOW_PRIVATE_URLS=true` in `.env`, because the receiver is on localhost):
    ```bash
    pnpm dev                                  # Postgres + the server (API and worker)
-   pnpm mock-receiver                        # a receiver on localhost:4000 that prints what it gets
+   pnpm mock-receiver                        # a receiver on 127.0.0.1:4000 that prints what it gets
    KEY=$(pnpm --silent sendhook init)
    curl -X POST localhost:8080/v1/tenants -H "authorization: Bearer $KEY" \
         -H "content-type: application/json" -d '{"id":"cus_123"}'
    curl -X POST localhost:8080/v1/tenants/cus_123/endpoints -H "authorization: Bearer $KEY" \
-        -H "content-type: application/json" -d '{"url":"http://localhost:4000/hooks"}'
+        -H "content-type: application/json" -d '{"url":"http://127.0.0.1:4000/hooks"}'
    curl -X POST localhost:8080/v1/events -H "authorization: Bearer $KEY" \
         -H "content-type: application/json" \
         -d '{"tenantId":"cus_123","eventType":"invoice.paid","payload":{"invoiceId":"inv_9"}}'
@@ -214,7 +214,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 0 | ✅ **Done 2026-12-06.** **Decisions.** ADRs 0013 to 0018 accepted, spec and `CLAUDE.md` updated, this plan | Opus | read-through | `docs: accept the milestone 2 decisions and add its plan` |
 | 1 | ✅ **Done 2026-12-06** (notes in §9). **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
 | 2 | ✅ **Done 2026-12-06** (notes in §9). **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
-| 3 | **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
+| 3 | ✅ **Done 2026-12-08** (notes in §9). **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
 | 4 | **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
 | 5 | **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
 | 6 | **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY, the two config variables; test 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
@@ -361,3 +361,52 @@ A Sonnet subagent built this from Opus's function signatures. Opus read every li
 **Docs:** spec §7 (timestamps, the test sentence) and §8 (the error codes); `CLAUDE.md` (isolated declarations in core).
 
 **Checks:** `pnpm check` passes (224 unit tests). `pnpm knip` is clean. `pnpm test:integration` passes (85).
+
+### Step 3 notes (2026-12-08)
+
+A Sonnet subagent built this from Opus's brief. Opus reviewed it, rewrote how the receiver handles a request, ran the checks and did the bug round.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `@sendhook/testing/mock-receiver` | `startMockReceiver({ port?, onRequest? })` gives `{ url, requests, respondWith, close }`. It listens on `127.0.0.1` only, records a request once its whole body has arrived, and answers with the status, headers and body set by `respondWith`, or never answers (`"hang"`). `close()` drops open connections and is safe to call twice. |
+| `@sendhook/testing` | `waitFor(assertion, timeoutMs = 5000)`. It retries the assertion until it stops throwing. On a timeout it throws the last error, so a failed test shows what was really there. |
+| `@sendhook/testing/errors` | `catchError` and `rejectionOf`. They replace seven private copies: five `catchError` (four in core's tests, one in config's) and two `rejectionOf` (db's tests). Core and config gained `@sendhook/testing` as a dev dependency. |
+| `apps/mock-receiver` | About 20 lines: read `--port` (default 4000), start the receiver, print each request. Run it with `pnpm mock-receiver`. |
+
+**Choices made here**
+
+- **`waitFor` is a thin layer over Vitest's own `vi.waitFor`.** We wrote no polling loop. The layer exists for one reason: a repo-wide default of 5 seconds (Vitest's is 1), because a delivery passes through the database and a worker.
+- **Three entry points, each for a reason.** `errors` has no imports, so core's tests can use it without pulling `pg` into a package that compiles with isolated declarations. `mock-receiver` imports only `node:` modules, so the demo app runs it outside a test run. The main entry keeps the Postgres harness and `waitFor`.
+- **The receiver is small on purpose.** Spec §13 describes failure rates and latency too. M2's tests need a status, a body and a hang; M3's retry tests add the rest when a test needs it.
+- **The receiver's test runs in the `unit` project.** It needs no Docker, so it runs in `pnpm check`.
+- **Only a failed body read is handled** (the client went away). Anything else, such as an invalid status or a throwing `onRequest`, surfaces as an unhandled rejection and fails the run with the real error. The first version caught everything and dropped the connection, which would have hidden a test's own mistake.
+- **The receiver binds `127.0.0.1` only**, never all interfaces. The demo in "Done when" now uses `http://127.0.0.1:4000/hooks`, because `localhost` can resolve to `::1` first.
+- **No tests for `waitFor`, `catchError` or `rejectionOf` themselves.** They would test Vitest and `try`/`catch`. `waitFor` has its first real use in the receiver's hang test.
+
+**Tests:** 3 new unit tests (224 → 227): the receiver records a request exactly, answers as told, and hangs then drops the request on close.
+
+**Bug round**
+
+| Injected bug | Caught by |
+| --- | --- |
+| The recorded body is re-serialized | The record test (and the other two, through the unhandled rejection) |
+| Configured headers aren't sent | The answer test |
+| A hanging receiver answers anyway | The hang test |
+| `close()` leaves open connections alone | The hang test, which times out |
+
+**Checked by hand**
+
+- A raw socket that sends half a body and disconnects: the receiver stays up, records nothing for it and answers the next request.
+- `pnpm mock-receiver --port 4123` printed a `curl` request's method, path, headers and body.
+
+**Worth knowing**
+
+- The subagent ran the receiver test before the code existed and saw it fail on the missing module.
+- Docker was off while the subagent worked, so it couldn't run the db tests it had edited. Opus started OrbStack and ran the whole integration suite.
+- `pnpm install` added workspace links only: the new app, and the link from core and config to the test kit.
+
+**Docs:** `CLAUDE.md` gained the `pnpm mock-receiver` command, the two layout lines and the `waitFor` sentence. Its "Current milestone" line also changed from 1 to 2; that wasn't in this plan's list, and the author was told.
+
+**Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm test:integration` passes (85).

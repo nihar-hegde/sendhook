@@ -1,3 +1,4 @@
+import { catchError } from "@sendhook/testing/errors";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { SendhookError } from "./errors.ts";
@@ -122,12 +123,3 @@ describe("SecretBox", () => {
     expect(error).toMatchObject({ code: "encryption_keys_invalid" });
   });
 });
-
-function catchError(fn: () => unknown): unknown {
-  try {
-    fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the function to throw.");
-}

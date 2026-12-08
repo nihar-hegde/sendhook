@@ -1,5 +1,6 @@
 import { inspect } from "node:util";
 import { isSendhookError } from "@sendhook/core";
+import { catchError } from "@sendhook/testing/errors";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadServerConfig, type ConfigIssue } from "./server-config.ts";
@@ -172,13 +173,4 @@ function configIssues(env: Env): readonly ConfigIssue[] {
   }
   expect(error.code).toBe("config_invalid");
   return issueListSchema.parse(error.details?.["issues"]);
-}
-
-function catchError(fn: () => unknown): unknown {
-  try {
-    fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the function to throw.");
 }

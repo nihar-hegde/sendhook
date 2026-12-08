@@ -22,6 +22,7 @@
     "db:generate": "pnpm --filter @sendhook/db run generate",
     "db:check": "pnpm --filter @sendhook/db run migrations:check",
     "db:migrate": "pnpm sendhook migrate",
+    "mock-receiver": "pnpm --filter @sendhook/mock-receiver start",
     "sendhook": "node --env-file-if-exists=.env packages/cli/src/main.ts",
     "build": "turbo run build",
     "changeset": "changeset"

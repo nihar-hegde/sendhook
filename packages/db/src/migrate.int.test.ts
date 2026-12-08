@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Redacted } from "@sendhook/core";
 import { createTestDatabase, type TestDatabase } from "@sendhook/testing";
+import { rejectionOf } from "@sendhook/testing/errors";
 import type { Pool } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -63,15 +64,6 @@ async function tableExists(pool: Pool, table: string): Promise<boolean> {
     z.array(z.object({ exists: z.boolean() })).parse(result.rows)[0]?.exists ??
     false
   );
-}
-
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the promise to reject.");
 }
 
 describe("migrate", () => {
