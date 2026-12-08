@@ -3,7 +3,7 @@
 Open-source (MIT), TypeScript-native **outbound** webhook delivery. An app (the **operator**) hands Sendhook an event for one of its customers (a **tenant**). Sendhook stores it, fans it out to that tenant's subscribed endpoints, signs it (Standard Webhooks), delivers it, retries, dead-letters what can't be delivered, supports replay, and logs every attempt. It runs as a library inside a Node app (`npm i sendhook`) or as a server (one Docker image + Postgres).
 
 **Where things live**
-- `docs/state.md`: where the work stands (current step, what's done, decisions in flight, open follow-ups). **Read it at the start of every session, and update it at the end of every turn that changes code, docs, decisions or the next step.**
+- `docs/state.md`: where the work stands (current step, what's done, decisions in flight, open follow-ups). **Read it at the start of every session. Update it as part of the work, and commit it in the same commit as the change it describes,** worded as it will be true once that commit exists. It never holds what is only known after a commit (hashes, push, pull request or CI status); git and GitHub record that. The rule in full is at the top of that file.
 - `docs/spec.md`: the design and source of truth (data model, APIs, delivery engine, config, roadmap). Read the relevant section before changing behaviour.
 - `docs/decisions/`: ADRs, the *why* behind each choice. Read the relevant one before re-opening a decision.
 - `docs/plans/`: milestone plans, with notes on what each step decided.
