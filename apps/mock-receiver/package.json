@@ -1,0 +1,19 @@
+{
+  "name": "@sendhook/mock-receiver",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A demo webhook receiver that prints every request it gets, for trying Sendhook by hand.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@sendhook/testing": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

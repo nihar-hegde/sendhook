@@ -11,7 +11,7 @@ Open-source (MIT), TypeScript-native **outbound** webhook delivery. An app (the 
 
 If code, spec and this file disagree, stop and raise it. Don't silently pick one.
 
-**Current milestone: 1, Skeleton** (spec §14). Don't build ahead of the current milestone without asking.
+**Current milestone: 2, Happy path** (spec §14; plan: `docs/plans/milestone-2-happy-path.md`). Don't build ahead of the current milestone without asking.
 
 ## Guarantees (never break these)
 
@@ -53,7 +53,8 @@ Milestone 1 creates these scripts. Keep this list in sync with the root `package
 
 ```bash
 pnpm install            # frozen lockfile in CI; pnpm's release-age gate stays on
-pnpm dev                # Compose (Postgres) + server (role=all) in watch mode; env from .env (copy .env.example). Dashboard and mock receiver join later
+pnpm dev                # Compose (Postgres) + server (role=all) in watch mode; env from .env (copy .env.example). The dashboard joins later
+pnpm mock-receiver      # a receiver on 127.0.0.1:4000 that prints every request it gets (--port to change it)
 pnpm check              # format check + lint + typecheck + unit tests; run before every commit
 pnpm test               # unit + integration (needs Docker)
 pnpm test:unit
@@ -78,7 +79,7 @@ To run one test file: `pnpm vitest run <path>` from the root. Vitest 5 only read
 ```
 apps/server          one entrypoint; SENDHOOK_ROLE = api | worker | scheduler | all
 apps/dashboard       Vite SPA: admin UI + /portal
-apps/mock-receiver   configurable flaky endpoint for tests and demos
+apps/mock-receiver   starts the mock receiver from packages/testing, for demos
 packages/sendhook    the library (published as `sendhook`): send, management, worker, scheduler jobs, migrate
 packages/core        pure logic: signing, backoff, breaker, classification, SSRF ranges, IDs
 packages/config      Zod schemas for env vars and library options
@@ -87,7 +88,7 @@ packages/db          Drizzle schema, SQL migrations, migration runner, tenant-sc
 packages/queue       Queue interface, PostgresQueue, RedisStreamsQueue
 packages/sdk         @sendhook/sdk: REST client + verify()
 packages/cli         @sendhook/cli: init, migrate, worker
-packages/testing     test harness: one Postgres container per run, one database per test file
+packages/testing     test kit: one Postgres container per run, one database per test file; the mock receiver; waitFor
 ```
 
 - This is the full layout. Each package and app appears with the milestone that needs it (spec §14); `docs/state.md` lists what exists today.
@@ -205,7 +206,7 @@ The goal is confidence that the guarantees hold, with the fewest tests that woul
 **How tests are written**
 - The name states the behaviour, e.g. `retries a 503 and succeeds on the third attempt`.
 - Arrange, act, assert. Readable beats DRY. Use small factories (`createTenant()`, `createEndpoint()`), not shared mutable fixtures.
-- Deterministic: no `sleep`. Use a `waitFor(condition, timeoutMs)` helper (added to `packages/testing` with the first test that has to wait, in M2). Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
+- Deterministic: no `sleep`. Use `waitFor(assertion, timeoutMs)` from `@sendhook/testing`, which retries an assertion until it passes. Move time by shifting `next_attempt_at` back or injecting `now`, never by waiting.
 - Isolated: each test file gets its own database, cloned from a migrated template, so files run in parallel.
 - A flaky test is a bug: fix it or delete it. Never add retries to hide it.
 - Once `RedisStreamsQueue` exists, one shared suite runs against both queue backends.

@@ -4,6 +4,7 @@ import {
   type DatabaseTemplate,
   type TestDatabase,
 } from "@sendhook/testing";
+import { rejectionOf } from "@sendhook/testing/errors";
 import { count, eq } from "drizzle-orm";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -108,15 +109,6 @@ async function createMessage(tenant: typeof tenants.$inferSelect) {
     .returning();
   if (message === undefined) throw new Error("insert returned nothing");
   return message;
-}
-
-async function rejectionOf(promise: PromiseLike<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the promise to reject.");
 }
 
 /** Drizzle wraps driver errors; the Postgres error (code, constraint) is the cause. */

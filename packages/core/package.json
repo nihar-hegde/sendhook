@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "devDependencies": {
+    "@sendhook/testing": "workspace:*",
     "@types/node": "catalog:",
     "fast-check": "catalog:",
     "typescript": "catalog:",

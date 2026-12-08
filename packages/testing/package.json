@@ -2,13 +2,15 @@
   "name": "@sendhook/testing",
   "version": "0.0.0",
   "private": true,
-  "description": "Integration-test harness: one Postgres container per run and a fresh database per test file. Knows nothing about Sendhook's schema.",
+  "description": "The test kit: the Postgres harness (one container per run, a fresh database per test file), the mock receiver, waitFor and error helpers. Knows nothing about Sendhook's schema.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./global-setup": "./src/global-setup.ts"
+    "./errors": "./src/errors.ts",
+    "./global-setup": "./src/global-setup.ts",
+    "./mock-receiver": "./src/mock-receiver.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

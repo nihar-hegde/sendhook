@@ -1,3 +1,4 @@
+import { catchError } from "@sendhook/testing/errors";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
@@ -129,15 +130,6 @@ describe("buildWebhookBody", () => {
     expect(parseObject(body)).toMatchObject({ type: 'a"b' });
   });
 });
-
-function catchError(fn: () => unknown): unknown {
-  try {
-    fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the function to throw.");
-}
 
 function parseObject(text: string): object {
   const parsed: unknown = JSON.parse(text);

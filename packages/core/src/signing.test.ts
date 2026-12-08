@@ -1,3 +1,4 @@
+import { catchError } from "@sendhook/testing/errors";
 import { describe, expect, it } from "vitest";
 import { signWebhook } from "./signing.ts";
 
@@ -42,12 +43,3 @@ describe("signWebhook", () => {
     });
   });
 });
-
-function catchError(fn: () => unknown): unknown {
-  try {
-    fn();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("Expected the function to throw.");
-}
