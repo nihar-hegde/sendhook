@@ -34,8 +34,13 @@ describe("isBlockedAddress", () => {
     ["224.0.0.1", true],
     ["255.255.255.255", true],
     ["0.0.0.0", true],
-    // IPv6
+    // IPv6: only global unicast (2000::/3) is allowed.
     ["2606:4700:4700::1111", false],
+    ["1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true],
+    ["2000::", false],
+    ["3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false],
+    ["4000::1", true],
+    ["e000::1", true],
     ["::", true],
     ["::1", true],
     ["::127.0.0.1", true],
@@ -49,7 +54,7 @@ describe("isBlockedAddress", () => {
     ["64:ff9b::a00:1", true],
     ["100::1", true],
     ["100:0:0:1::1", true],
-    ["100:0:0:2::1", false],
+    ["100:0:0:2::1", true], // outside 2000::/3, though in no listed block
     // 2001::/23 is blocked whole, not only Teredo (2001::/32). The next /23 is real
     // global unicast space.
     ["2001:2::1", true],
@@ -59,17 +64,16 @@ describe("isBlockedAddress", () => {
     ["3fff::1", true],
     ["3fff:fff:ffff::1", true],
     ["3fff:1000::1", false],
-    ["5eff:ffff::1", false],
     ["5f00::1", true],
-    ["5f01::1", false],
-    // IPv4-translated (`::ffff:0:a.b.c.d`) carries an IPv4 address, like NAT64.
-    ["::ffff:0:127.0.0.1", true],
-    ["::ffff:0:8.8.8.8", true],
-    // IPv4-mapped IPv6 is judged by the IPv4 address inside it.
+    // Forms that carry an IPv4 address are outside 2000::/3, so they are refused even
+    // when the IPv4 address inside is public. A rule covering them must not leak into
+    // the IPv4 check: 8.8.8.8 above stays allowed.
     ["::ffff:127.0.0.1", true],
     ["::ffff:7f00:1", true],
-    ["::ffff:169.254.169.254", true],
-    ["::ffff:8.8.8.8", false],
+    ["::ffff:8.8.8.8", true],
+    ["::ffff:0:8.8.8.8", true],
+    ["64:ff9b::808:808", true],
+    ["2002:808:808::1", true],
     // Not an address at all: blocked (fail closed).
     ["example.com", true],
     ["", true],

@@ -12,11 +12,16 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
   },
+  "dependencies": {
+    "undici": "catalog:"
+  },
   "devDependencies": {
     "@sendhook/contracts": "workspace:*",
     "@sendhook/core": "workspace:*",
     "@sendhook/db": "workspace:*",
+    "@sendhook/testing": "workspace:*",
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 6 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 7 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -218,7 +218,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 4 | ✅ **Done 2026-12-08** (notes in §9). **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
 | 5 | ✅ **Done 2026-12-09** (notes in §9). **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
 | 6 | ✅ **Done 2026-12-09** (notes in §9). **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY; test 8. The two config variables moved to step 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
-| 7 | **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
+| 7 | ✅ **Done 2026-12-09** (notes in §9). **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
 | 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role, the two config variables (from step 6); tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
 | 9 | **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
 | 10 | **CLI and docs.** `sendhook worker`; test 16; spec, `CLAUDE.md` (D5, D6, the layout, the commands) and `docs/state.md` | Sonnet for the CLI; Haiku for the doc sync; Opus reviews | `pnpm check` and `pnpm test` | `feat(cli): worker command` and `docs: record milestone 2` |
@@ -650,3 +650,69 @@ Opus wrote the brief, the claim statement and `createClient`. A Sonnet subagent 
 **Docs:** spec §8 (the `Queue` interface, the claim statement, waking workers, a lost listen connection, "In Redis mode, ack the queue entry"); `CLAUDE.md` (the dependency direction, D6; the engine operations as the third kind of unscoped access, D5).
 
 **Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (115). The queue tests passed three runs in a row.
+
+### Step 7 notes (2026-12-09)
+
+Opus wrote the IPv6 allow list, the guarded lookup and the brief. A Sonnet subagent wrote the sender's tests first, saw them fail on the missing module, then wrote the sender and the body helper. Opus read every line, made three small fixes (a doubled full stop in the blocked message, a plain `TypeError` turned into a `SendhookError`, a comment), added two tests during the bug round, ran the checks and updated the docs.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `packages/core/src/validation.ts` | `isBlockedAddress` now allows IPv6 only in global unicast (ADR 0019), with one `BlockList` per family. |
+| `packages/core/src/response-body.ts` | `maxResponseBodyBytes` and `toStoredResponseBody`: the receiver's bytes as they can be stored in `attempts.response_body`. |
+| `packages/sendhook/src/engine/guarded-lookup.ts` | The SSRF guard: `createGuardedLookup`, the default resolver, `isBlockedByGuard` and `isBlockedLiteralHost`. |
+| `packages/sendhook/src/engine/sender.ts` | `createSender`, whose `send` returns the receiver's answer or an attempt error code and never throws for either. Not exported from the package yet: the worker imports it in step 8. |
+| Dependencies | `undici` ^7.30.5 (catalog), a dependency of `sendhook`; `@sendhook/testing` and `vitest` as its dev dependencies. |
+| Tests | `sender.int.test.ts`: 15 tests (tests 12 and 13). `response-body.test.ts`: one table of 7 rows. `validation.test.ts`: new IPv6 rows. |
+
+**Choices made here**
+
+- **undici 7, not 8.** undici 8 needs Node 22.19 or later, and the published packages support 22.12 and later. Moving to 8 means raising that minimum, which is the author's call (M6, with the Node matrix).
+- **The spike confirmed the plan's design** (§7's first undici risk): `connect.lookup` is called with `all: true`, and the socket connects to exactly the address it returns. ADR 0005's fallback isn't needed.
+- **One blocked address refuses the whole name.** A name that resolves to a public and a private address is how rebinding tries its luck, and a real receiver loses nothing.
+- **IPv6 is an allow list** (the author's decision, 2026-12-09; ADR 0019). IPv4-mapped and NAT64 addresses are now refused, whatever IPv4 address they carry.
+- **The sender checks an IP address written in the URL itself,** because Node never calls the lookup for one. A URL that doesn't parse is refused the same way; it can't happen, since endpoint URLs are checked when they're saved.
+- **The rebinding test makes the policy a parameter** (§7's risk table): in that test only `127.0.0.1` counts as public, and the resolver answers `127.0.0.1` first and `10.255.255.1` after. The receiver is reached, and the resolver was called once.
+- **`allowPrivateUrls` runs the same code** with a policy that blocks nothing.
+- **Attempt error messages are fixed sentences plus the error's code** (`ECONNREFUSED`). They never carry an error's own text, a hostname or an address, because tenants can see them. The blocked message names nothing at all.
+- **A guard refusal is recognized by identity** (a `WeakSet` of the errors the guard made), so no text from a resolver or a receiver can pass for one.
+- **The body is read until 4 KB have arrived, then the loop stops,** which destroys the connection. That can read up to one chunk (about 64 KB) past the limit before it stops. A shorter body ends on its own and leaves the connection reusable.
+- **The lookup uses `callbackify`,** so an exception thrown by the socket's callback can't be caught by a promise chain.
+
+**Bug round** (each bug put in, the sender, range and body tests run, the file restored and compared with its copy): 22 bugs, all caught.
+
+| Injected bug | Caught by |
+| --- | --- |
+| Only the first resolved address checked | Public and private address |
+| Resolved again after the check (rebinding) | Connects to exactly the address it checked |
+| No address check | Two SSRF tests |
+| IP addresses in the URL not checked, in the lookup helper or in the sender | Three literal-address cases |
+| IPv6 brackets kept on a literal host | Two literal-address cases |
+| A refusal not marked as the guard's | Two SSRF tests |
+| IPv6 allow list dropped | 25 range rows |
+| Loopback removed from the IPv4 list | Six tests |
+| IPv6 checked against the IPv4 list | 30 range rows |
+| No total timeout | Never answers |
+| Body read without a limit | **Nothing at first.** Caught once the endless-body test was added. |
+| Redirects followed | Doesn't follow a redirect |
+| TLS, DNS or timeout errors not recognized | One test each |
+| The error's own text in the message | The private-address test, which now checks the whole message |
+| The guard on when private URLs are allowed | Twelve tests |
+| No connect timeout | **Nothing at first.** Caught once the connect-timeout test was given a 2-second limit (below). |
+| Cut before decoding; NUL kept; UTF-16 units counted as bytes | The body table |
+
+**Worth knowing**
+
+- **undici acts on the abort signal only once a connection is up.** A request still connecting waits for the connect to succeed or fail, so the connect timeout alone bounds connecting, address lookup included, and it must stay shorter than the total. The connect-timeout test uses a lookup that never answers; its 2-second limit is the assertion, because without the sender's 3-second setting undici's own 10-second default ends the attempt with the same result.
+- The endless-body test uses a bare `node:http` server, because the mock receiver only sends whole bodies.
+
+**Carry into step 8**
+
+- The worker makes one sender (one agent, so connections are reused), passes it `SENDHOOK_ALLOW_PRIVATE_URLS`, and closes it on `stop()`.
+- The record step writes the result into the attempt row: status, headers, body, `error_code`, `error_message`. Export `SendResult` from `sender.ts` then.
+- Response headers are receiver-controlled and bounded only by undici's 16 KB header limit. Decide there whether to keep them all.
+
+**Docs:** spec §8 (the send step's timeouts and stored body; the SSRF guard's lookup rules, error messages and the IPv6 allow list); ADR 0019.
+
+**Checks:** `pnpm check` passes (237 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (130). The sender tests passed three runs in a row.
