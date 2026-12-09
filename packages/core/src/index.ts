@@ -60,6 +60,8 @@ export type { WebhookBodyInput } from "./payload.ts";
 
 export type { RandomBytes } from "./random.ts";
 
+export { maxResponseBodyBytes, toStoredResponseBody } from "./response-body.ts";
+
 export { Redacted } from "./redacted.ts";
 
 export { SecretBox } from "./secret-box.ts";

@@ -42,3 +42,4 @@ What becomes easier, what becomes harder, and what we give up.
 | [0016](0016-delivery-and-attempt-scoping-columns.md) | `deliveries` carries its project; `attempts` stays under its delivery | Accepted |
 | [0017](0017-transaction-helper-test-dependencies.md) | Transaction helpers in milestone 2: Kysely and postgres.js tested now, Prisma later | Accepted |
 | [0018](0018-hand-written-public-types.md) | Published packages declare their public types by hand | Accepted |
+| [0019](0019-ipv6-delivery-allow-list.md) | IPv6 deliveries are allowed only to global unicast | Accepted |
