@@ -2,8 +2,10 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Services } from "sendhook";
 import { apiKeyAuth } from "../../api-key-auth.ts";
 import { apiKeySecurity } from "../../openapi.ts";
+import { deliveryRoutes } from "./deliveries.routes.ts";
 import { endpointRoutes } from "./endpoints.routes.ts";
 import { eventTypeRoutes } from "./event-types.routes.ts";
+import { eventRoutes } from "./events.routes.ts";
 import { tenantRoutes } from "./tenants.routes.ts";
 
 /**
@@ -30,4 +32,6 @@ export const v1Routes: FastifyPluginAsyncZod<{
   await app.register(tenantRoutes, { services });
   await app.register(endpointRoutes, { services });
   await app.register(eventTypeRoutes, { services });
+  await app.register(eventRoutes, { services });
+  await app.register(deliveryRoutes, { services });
 };

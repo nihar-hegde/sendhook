@@ -168,7 +168,7 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 - Every response carries `X-Request-Id` (`req_…`, the ID in the server's log lines; a client-sent one is ignored) and `X-Content-Type-Options: nosniff`. Operator API responses also send `Cache-Control: no-store`, since they carry tenant data and, on create and reveal, a signing secret.
 - Errors: `{"error": {"code": "endpoint_not_found", "message": "…", "details": {…}}}` with the right HTTP status. Codes are stable and listed in the OpenAPI document. A 500 always goes out as `internal_error` with a generic message: the real code is logged, never returned.
 - Validation failures are 400 `validation_failed`, with `details.issues` giving each problem's path and message, never the rejected value.
-- Identifiers in paths: endpoints (and later messages and deliveries) by Sendhook's prefixed ID (`/v1/endpoints/ep_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
+- Identifiers in paths: endpoints, messages and deliveries by Sendhook's prefixed ID (`/v1/endpoints/ep_…`, `/v1/events/msg_…`, `/v1/deliveries/del_…`); tenants by the operator's own ID (`/v1/tenants/cus_123`); event types by name (`/v1/event-types/invoice.paid`). A tenant's `id` in responses is the operator's ID; Sendhook's internal tenant and event-type IDs are never exposed. A malformed ID is a 400; an ID that doesn't exist in the caller's project is a 404.
 - A single resource is a bare object. A list is `{"data": […], "nextCursor": "…" | null}`, paged with `?limit=` (1 to 200, default 50) and `?cursor=` (the previous page's `nextCursor`, opaque to clients; a cursor that wasn't returned by the API is 400 `invalid_cursor`). Paging is keyset-based, so items created while a client pages never shift or repeat.
 - Lists are newest first, ordered by ID. IDs are ULIDs, so that's creation order to the millisecond: items created in the same millisecond come in a stable but arbitrary order. The event-type catalog is the exception: it's alphabetical by name.
 - PATCH: a missing field is left unchanged, and `null` clears a nullable field. Object fields such as tenant `metadata` are replaced whole (`{}` clears them).
@@ -182,8 +182,8 @@ A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Hel
 
 | Method | Path | Does |
 | --- | --- | --- |
-| POST | `/v1/events` | `{tenantId, eventType, payload, idempotencyKey?}` → 202 `{messageId}`; a repeated idempotency key → 200 with the original `messageId` |
-| GET | `/v1/events/:id` | Message + per-endpoint delivery status |
+| POST | `/v1/events` | `{tenantId, eventType, payload, idempotencyKey?}` → 202 `{messageId}`; a repeated idempotency key → 200 with the original `messageId`. The payload is stored from the request's own text, so every number keeps the digits sent (ADR 0013). `idempotencyKey` arrives in M3; until then it's an unknown field (400). |
+| GET | `/v1/events/:id` | Message + per-endpoint delivery status. Not the payload: full payloads are among what the API doesn't return (`CLAUDE.md`), until a screen needs one (M4). |
 | POST / GET | `/v1/tenants` | Upsert / list |
 | GET / PATCH / DELETE | `/v1/tenants/:tenantId` | Read / update / delete (cascades endpoints, revokes portal sessions) |
 | POST | `/v1/tenants/:tenantId/portal-sessions` | `{scope?}` → `{id, url, token, expiresAt}` |
