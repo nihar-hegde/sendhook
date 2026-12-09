@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 4 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 5 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -216,7 +216,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 2 | ✅ **Done 2026-12-06** (notes in §9). **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
 | 3 | ✅ **Done 2026-12-08** (notes in §9). **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
 | 4 | ✅ **Done 2026-12-08** (notes in §9). **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
-| 5 | **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
+| 5 | ✅ **Done 2026-12-09** (notes in §9). **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
 | 6 | **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY, the two config variables; test 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
 | 7 | **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
 | 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role; tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
@@ -519,3 +519,67 @@ One transaction, five statements, all filtered on the caller's project:
 **Docs:** spec §8, step 1 (the order inside the transaction, the lock, when the notification is sent).
 
 **Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (85).
+
+### Step 5 notes (2026-12-09)
+
+Opus wrote the brief and the one part that touches a security rule, the raw-body parser. A Sonnet subagent wrote the tests first, saw all 11 fail on the missing routes, then wrote the routes. Opus read every line, tidied four things in the tests, ran the checks and did the bug round.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `apps/server/src/http/raw-json-body.ts` | `keepRawJsonBody(app)`: for the routes of one plugin, a JSON parser that keeps the body text in `request.rawBody` and then runs Fastify's own parser. `requireRawBody(request)`. |
+| `apps/server/src/http/routes/v1/events.routes.ts` | `POST /v1/events` (202 `{messageId}`) and `GET /v1/events/:messageId`. |
+| `apps/server/src/http/routes/v1/deliveries.routes.ts` | `GET /v1/deliveries/:deliveryId`. |
+| Tests | `events.routes.int.test.ts` (9), `deliveries.routes.int.test.ts` (2), the body cases in `errors.int.test.ts` now run on both `/v1/tenants` and `/v1/events` (plus a `constructor.prototype` case), the isolation test covers the two new routes, and `packages/db/src/transaction.int.test.ts` (1). |
+
+**How the payload keeps its numbers**
+
+Fastify reads the body as text. The events plugin's parser keeps a copy of that text, then hands it to Fastify's default JSON parser, the same one every other route uses. The route passes the kept text to `serializeRequestPayload`, which takes the `payload` member with every number spelled as sent (ADR 0013). The parsed body is only validated; nothing stored comes from it.
+
+**Choices made here**
+
+- **The parser is scoped to the events plugin.** A Fastify plugin registered without `fastify-plugin` gets its own copy of the parsers, so the other routes keep the default parser untouched.
+- **Fastify's own parser still runs,** with `__proto__` and `constructor.prototype` set to `"error"`, the default `CLAUDE.md` requires. A parser added without a `bodyLimit` inherits the server's, so the 413 is unchanged.
+- **A leading byte order mark is dropped from the kept text.** Fastify's parser skips one, so without this, a body every other route accepts would fail the second parse.
+- **The event read returns no payload** (the author's decision, 2026-12-09). Full payloads are among what the API doesn't return (`CLAUDE.md`); ADR 0013's question of how a read shows one waits until a screen needs it (M4).
+- **The broken-executor probe case moves to step 9.** It can only be driven through `send(…, { tx })`, the library path, which test 15 covers there. The other three probe cases the author kept are in this step: twenty first events for one new tenant, deletes during sends, and 2,001 endpoints.
+- **Attempt rows are inserted directly in two tests,** because nothing writes them before the worker (step 8).
+- **`transaction.int.test.ts` tests `inTransaction` directly.** The bug round showed that nothing reachable through the API makes ingest fail halfway, so committing instead of rolling back was caught by no route test. Its database setup repeats the one in `schema.int.test.ts` and `build-test-app.ts`.
+
+**Bug round** (each bug put in, the tests run, the file restored and compared with a backup)
+
+| Injected bug | Caught by |
+| --- | --- |
+| Endpoints not filtered by tenant | Five tests |
+| Tenant looked up without the project | The unknown-tenant test (a tenant ID that exists only in another project) |
+| Paused endpoints get deliveries | Fan-out |
+| The event-type filter is ignored | Fan-out |
+| No `FOR KEY SHARE` | Deletes during sends |
+| Notify with no deliveries | **Nothing.** No route shows a notification. Step 6's queue tests should; repeat it there. |
+| The batch loop skips a row | 2,001 endpoints |
+| A failed transaction is committed | **Nothing at first.** Caught once `transaction.int.test.ts` was added. |
+| The connection is never released | Four tests |
+| The payload is measured in characters | **Nothing.** The body limit counts the whole body in bytes and always answers first, so REST can't reach the service's check. Step 9 must cover it through the library. |
+| The message read has no project filter | Isolation |
+| The delivery read has no project filter | Isolation |
+| The payload is re-serialized from the parsed body | Both stored-payload tests |
+| The tenant is upserted on every event | Twenty first events, and deletes during sends |
+| The raw body is parsed with `JSON.parse` | Malformed, empty, `__proto__`, `constructor.prototype` and BOM cases |
+| The raw-body parser gets its own 64 MB limit | **Nothing at first:** the service's payload check answered the same 413. Caught once the oversized body became a small payload padded with spaces. |
+| The kept text keeps its BOM | The BOM test |
+| The delivery read joins every attempt | Three tests |
+
+**Carry into later steps**
+
+- Step 6: repeat "notify with no deliveries".
+- Step 9: the broken-executor case (wrong column, wrong ID prefix, no `rows`, nothing at all: `internal_error`), and "the payload is measured in characters" (a multi-byte payload just over the limit is 413; exactly the limit passes).
+
+**Worth knowing**
+
+- The OpenAPI snapshot grew by 479 lines and nothing else moved: three paths and the components `SentEvent`, `Event`, `EventDelivery`, `Delivery` and `Attempt`.
+- The race test (5 rounds) takes about 90 ms and the 2,001-endpoint test about 400 ms.
+
+**Docs:** spec §6 (identifiers in paths, the stored payload, `idempotencyKey` arriving in M3, no payload in the event read).
+
+**Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (104). The step's test files passed three runs in a row.

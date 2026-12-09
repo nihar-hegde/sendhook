@@ -1,6 +1,6 @@
 import { errorResponseSchema, tenantSchema } from "@sendhook/contracts";
-import { parseId } from "@sendhook/core";
-import { endpoints, eventTypes } from "@sendhook/db";
+import { newId, parseId } from "@sendhook/core";
+import { attempts, endpoints, eventTypes } from "@sendhook/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -26,6 +26,8 @@ let projectB: TestOperator;
 const tenantOfB = "cus_of_b";
 const eventTypeOfB = "secret.event";
 let endpointOfB: string;
+let messageOfB: string;
+let deliveryOfB: string;
 
 beforeAll(async () => {
   t = await buildTestApp();
@@ -41,6 +43,31 @@ beforeAll(async () => {
     })
   ).id;
   await t.services.eventTypes.create(projectB.caller, { name: eventTypeOfB });
+  messageOfB = (
+    await t.services.events.send(projectB.caller, {
+      tenantId: tenantOfB,
+      eventType: eventTypeOfB,
+      payload: "{}",
+    })
+  ).messageId;
+  const delivery = (
+    await t.services.events.get(projectB.caller, parseId("msg", messageOfB))
+  ).deliveries[0];
+  if (delivery === undefined) {
+    throw new Error("The event for project B made no delivery.");
+  }
+  deliveryOfB = delivery.id;
+  // So the 404 for the delivery also covers its attempts.
+  await t.db.insert(attempts).values({
+    id: newId("att"),
+    deliveryId: parseId("del", deliveryOfB),
+    attemptNo: 1,
+    startedAt: new Date(),
+    durationMs: 5,
+    requestHeaders: {},
+    responseStatus: 200,
+    responseBody: "ok",
+  });
 });
 
 afterAll(async () => {
@@ -89,7 +116,7 @@ describe("tenant isolation", () => {
     const routes = routesNamingAResource();
     // Guards the test itself: if route discovery broke, every check below would pass
     // vacuously.
-    expect(routes.length).toBeGreaterThanOrEqual(10);
+    expect(routes.length).toBeGreaterThanOrEqual(12);
     expect(
       routes
         .filter((route) => route.takesBody && bodies[route.name] === undefined)
@@ -102,7 +129,9 @@ describe("tenant isolation", () => {
       const url = path
         .replace("{tenantId}", tenantOfB)
         .replace("{endpointId}", endpointOfB)
-        .replace("{name}", eventTypeOfB);
+        .replace("{name}", eventTypeOfB)
+        .replace("{messageId}", messageOfB)
+        .replace("{deliveryId}", deliveryOfB);
       const body = bodies[name];
       const response = await t.app.inject({
         method: z.enum(["GET", "POST", "PATCH", "DELETE"]).parse(method),
