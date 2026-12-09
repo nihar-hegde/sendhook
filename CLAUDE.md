@@ -92,7 +92,7 @@ packages/testing     test kit: one Postgres container per run, one database per 
 ```
 
 - This is the full layout. Each package and app appears with the milestone that needs it (spec §14); `docs/state.md` lists what exists today.
-- Dependency direction: `core` ← `config`, `contracts`, `db`, `queue` ← `sendhook` ← `apps/*`. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
+- Dependency direction: `core` ← `config`, `contracts`, `db` ← `queue` ← `sendhook` ← `apps/*`. `queue` imports `db` because the Postgres queue is the `deliveries` table. `sdk` depends only on `core`. `testing` depends on no Sendhook package (callers pass in how to prepare a database), so anything can use it in tests without a cycle.
 - `packages/core` has no I/O: no network, DB, Redis, filesystem, timers or env (the lint config enforces this: restricted imports, plus the `fetch`, `WebSocket`, `EventSource` and timer globals). It may use pure standard-library computation: `node:crypto`, `node:zlib` (CRC32) and `node:net`'s `BlockList` / `isIP`. Anything that depends on time or randomness takes `now` / `random` as optional parameters, defaulting to the real clock and CSPRNG, so tests are deterministic without mocks.
 - Apps never import each other. Packages never import apps.
 - Only `sendhook`, `@sendhook/sdk` and `@sendhook/cli` are published. Internal packages are `"private": true` and bundled into the published ones.
@@ -131,7 +131,7 @@ packages/testing     test kit: one Postgres container per run, one database per 
 Mapped to the OWASP Top 10:2025 and the OWASP API Security Top 10:2023. These are requirements, not suggestions.
 
 **Access control and tenant isolation** (A01; API1, API3, API5)
-- Every project- or tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forProject(db, projectId)`, `forTenant(db, tenant)`). The only unscoped operations are `ensureProject` and `lookupApiKey`, which establish the scope. Route handlers never build queries at all: they call services.
+- Every project- or tenant-scoped read or write goes through the scoped data-access layer in `packages/db` (`forProject(db, projectId)`, `forTenant(db, tenant)`). The only unscoped operations are `ensureProject` and `lookupApiKey`, which establish the scope, and the **engine operations** behind the `@sendhook/db/engine` entry point (claiming deliveries; loading one to send and recording its result join them with the worker), which serve every tenant because a worker does. Only `packages/queue` and the worker import that entry point. Route handlers never build queries at all: they call services.
 - Scope comes from credentials, never from the request: the project from the API key, the tenant from the portal session.
 - A resource in another tenant or project returns 404, not 403.
 - Request schemas are `z.strictObject` with explicit fields, so nothing can be mass-assigned. Every route declares a response schema, so Fastify serializes only the listed fields and internal columns can't leak.

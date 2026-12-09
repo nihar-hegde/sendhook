@@ -1,15 +1,10 @@
 import { newId, Redacted } from "@sendhook/core";
-import {
-  createTestDatabase,
-  type DatabaseTemplate,
-  type TestDatabase,
-} from "@sendhook/testing";
+import { createTestDatabase, type TestDatabase } from "@sendhook/testing";
 import { rejectionOf } from "@sendhook/testing/errors";
 import { count, eq } from "drizzle-orm";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, createPool, type Database } from "./client.ts";
-import { migrate } from "./migrate.ts";
 import {
   attempts,
   deliveries,
@@ -18,32 +13,17 @@ import {
   projects,
   tenants,
 } from "./schema/index.ts";
+import { migratedTemplate } from "./testing.ts";
 
 // Tests that the database itself enforces tenant isolation (guarantee 3) and the cascade
 // rule, so a bug in application code can't break either.
-
-const migrated: DatabaseTemplate = {
-  name: "sendhook_migrated",
-  prepare: async (url) => {
-    const pool = createPool({
-      url: new Redacted(url),
-      applicationName: "sendhook-test",
-      onIdleError: () => undefined,
-    });
-    try {
-      await migrate(pool);
-    } finally {
-      await pool.end();
-    }
-  },
-};
 
 let database: TestDatabase;
 let pool: Pool;
 let db: Database;
 
 beforeAll(async () => {
-  database = await createTestDatabase({ template: migrated });
+  database = await createTestDatabase({ template: migratedTemplate });
   pool = createPool({
     url: new Redacted(database.url),
     applicationName: "sendhook-test",

@@ -13,6 +13,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { sqlBuilder } from "./client.ts";
+import { deliveriesChannel } from "./engine.ts";
 import { onlyRow } from "./results.ts";
 import { deliveries, endpoints, messages, tenants } from "./schema/index.ts";
 
@@ -36,9 +37,6 @@ export interface NewEvent {
   /** The JSON text to store and deliver, already serialized (ADR 0013). */
   readonly payload: string;
 }
-
-/** The channel workers listen on (spec §8). Postgres sends the notification on commit. */
-const deliveriesChannel = "sendhook_deliveries";
 
 /**
  * How many deliveries one INSERT holds. A row binds five values and a statement can bind
