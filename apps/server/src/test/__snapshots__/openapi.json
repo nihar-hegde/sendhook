@@ -95,6 +95,8 @@
                   "tenant_not_found",
                   "endpoint_not_found",
                   "event_type_not_found",
+                  "message_not_found",
+                  "delivery_not_found",
                   "api_key_not_found",
                   "event_type_exists",
                   "payload_too_large",
@@ -329,19 +331,6 @@
         ],
         "additionalProperties": false
       },
-      "Health": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "const": "ok"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "additionalProperties": false
-      },
       "Tenant": {
         "type": "object",
         "properties": {
@@ -400,6 +389,19 @@
         "required": [
           "data",
           "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status"
         ],
         "additionalProperties": false
       }

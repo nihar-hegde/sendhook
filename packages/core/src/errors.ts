@@ -25,6 +25,8 @@ export const errorCodes = {
   tenant_not_found: 404,
   endpoint_not_found: 404,
   event_type_not_found: 404,
+  message_not_found: 404,
+  delivery_not_found: 404,
   api_key_not_found: 404,
   event_type_exists: 409,
   payload_too_large: 413,

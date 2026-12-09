@@ -9,7 +9,7 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
 - **Between commits** (mid-step, or after a decision made in chat) edit it as you go. It is then uncommitted together with the work it describes, and both go in with the next commit.
 - **If this file is the only uncommitted change when a turn ends,** say so and ask the author whether to commit it.
 
-- Last updated: 2026-12-08. Milestone 2 is under way: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, and steps 0 to 3 are done. Steps 0, 1 and 2 are on `main`; step 3 (the test kit) is on the branch `m2/test-kit`. Step 4 (ingest) waits for the author's go-ahead
+- Last updated: 2026-12-08. Milestone 2 is under way: the plan ([`plans/milestone-2-happy-path.md`](plans/milestone-2-happy-path.md)) and its ten decisions are approved, and steps 0 to 4 are done. Steps 0 to 3 are on `main`; step 4 (ingest) is on the branch `m2/ingest`. Step 5 (the API routes and the tests that cover ingest) waits for the author's go-ahead
 
 ## Where we are
 
@@ -28,7 +28,8 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - **`tenant.delete` audit action.** Deleting a tenant emits one audit event after the delete. `targetId` is the internal `ten_` ID and the new optional `externalId` is the operator's own ID (`cus_123`), because the `ten_` ID never appears in the API and can't be looked up after a delete. `tenants.delete` in `packages/db` now returns the deleted ID instead of a boolean. CLAUDE.md's audit list and spec §12 say so.
   - **Core purity lint.** The `packages/core/**` override in `.oxlintrc.json` now also bans `node:tls` and `node:dgram`, allows only `BlockList` and `isIP` from `node:net` (`allowImportNames`), and bans the globals `fetch`, `WebSocket`, `EventSource`, `setTimeout`, `setInterval` and `setImmediate`. Each was proved with a probe file, then the probe was deleted.
   - **SSRF ranges.** Cross-checked against the IANA IPv4 and IPv6 special-purpose registries. Added `192.88.99.0/24`, `::ffff:0:0:0/96` (IPv4-translated; not in the registry, added because it carries an IPv4 address), `100:0:0:1::/64`, `3fff::/20`, `5f00::/16`, and widened `2001::/32` to `2001::/23`. Spec §8 lists them.
-- **Next:** step 4 (ingest: `SqlExecutor`, the ingest statements, the events service, and the contracts for the three routes), once the author says to start it.
+- **Next:** step 5 (the three routes, the raw-body handling, the OpenAPI snapshot, and tests 5 to 7, 14 and 17), once the author says to start it. Step 4 has no tests of its own, so step 5 should go on the same branch, `m2/ingest`, and `main` then never holds ingest without its tests.
+- **M2 step 4 (commit `feat(sendhook): transactional event ingest`):** `SqlExecutor` in core; `inTransaction` and the ingest statements in `packages/db`, with the scoped reads `forProject(…).messages` and `.deliveries`; `services.events` (`send`, `get`) and `services.deliveries` (`get`); the contracts for the three routes; two error codes (`message_not_found`, `delivery_not_found`); spec §8 step 1. No route exists yet and no test was added: the plan has step 5 cover it. Opus checked it with a throwaway probe of 12 tests and a round of 14 injected bugs. `pnpm check` (227 unit tests), `pnpm knip`, `pnpm db:check` and `pnpm test:integration` (85) pass. Details: the plan's §9, "Step 4 notes".
 - **M2 step 3 (commit `test: mock receiver and waitFor`):** the mock receiver (`@sendhook/testing/mock-receiver`), `waitFor` (`@sendhook/testing`), `catchError` and `rejectionOf` (`@sendhook/testing/errors`, replacing seven private copies in the core, config and db tests), and the demo app `apps/mock-receiver` behind `pnpm mock-receiver`. `pnpm check` (227 unit tests), `pnpm knip` and `pnpm test:integration` (85) pass. Details: the plan's §9, "Step 3 notes".
 - **`CLAUDE.md`'s "Current milestone" line now says 2.** It still said 1. Opus changed it in step 3 and told the author, who can revert it.
 - **M2 step 2 (commit `feat(core): signing, payload serialization and delivery outcomes`):** new core modules (`signing.ts`, `payload.ts`, `json-source.ts`, `delivery-outcome.ts`) with their tests, the attempt error codes, `isolatedDeclarations` on in core, and doc edits in spec §7 and §8 and in `CLAUDE.md`. `pnpm check` (224 unit tests), `pnpm knip` and `pnpm test:integration` (85) pass. Details: the plan's §9, "Step 2 notes".
@@ -82,6 +83,15 @@ The hand-off note between Claude Code sessions. **Read it first in a new session
   - [0018](decisions/0018-hand-written-public-types.md): hand-written public types with a compile-time check; `core` turns on `isolatedDeclarations` in M2's step 2.
   - The evidence (the declaration spike, the npm facts) was gathered in the session scratchpad and isn't kept. Its results are in ADRs 0017 and 0018.
 - **Plan-level decisions** (the failure rule, attempt numbering, engine operations, paused endpoints and more) are D1 to D10 in the M2 plan's §2. The author confirmed all ten on 2026-12-06. D5 and D6 change `CLAUDE.md`, in steps 8 and 6.
+- **Carry into step 5, from step 4's bug round:**
+  - Test 5 must include a tenant ID that exists **only in another project**. Without that case, taking the project filter off the tenant lookup passed every test.
+  - Repeat step 4's 14 injected bugs against the real tests (the list is in the plan's "Step 4 notes").
+  - Four probe cases aren't in the plan's test list: 20 first events for one new tenant, deletes during sends, a tenant with 2,001 endpoints, and an executor that returns the wrong rows. Opus recommends keeping them as real tests. Ask the author.
+  - The probe is at `/private/tmp/claude-501/s/191337389692/scratchpad/ingest.probe.int.test.ts`, outside the repo. It may be gone; the cases are listed in the step notes.
+- **Ask the author (from step 4):**
+  - **Should an event read return the payload?** `CLAUDE.md` lists full payloads among the things never returned; ADR 0013 expects reads that show one. Until it is settled, `GET /v1/events/:messageId` returns no payload.
+  - **No cap on endpoints per tenant.** Fan-out, an event read and the delivery insert all grow with it.
+  - **`pg_notify` at commit** makes those commits run one at a time in Postgres. Spec §8 chose NOTIFY; measure it in M6's k6 run.
 - **Carry into the step that lands tests 9 and 11:** in step 1's bug round, leaving `payload` as `jsonb` was caught by nothing. Repeat that injection there and confirm the end-to-end tests fail.
 - **The demo and `localhost`:** the mock receiver binds `127.0.0.1` only, so the plan's demo uses `http://127.0.0.1:4000/hooks`. Step 11 runs that demo end to end.
 - **Still open for M3:** disabled endpoints' pending deliveries, and the maximum delivery age (both spec §15).

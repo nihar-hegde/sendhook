@@ -51,6 +51,7 @@ async function start(config: ServerConfig, log: Logger): Promise<void> {
     db: createDatabase(pool),
     secretBox: config.secretBox,
     allowPrivateUrls: config.allowPrivateUrls,
+    maxPayloadBytes: config.http.maxPayloadBytes,
     audit: (event) => {
       log.info({ audit: true, ...event }, "Audit event.");
     },

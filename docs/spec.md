@@ -233,7 +233,7 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 ## 8. Delivery engine
 
 ### Lifecycle
-1. **Ingest.** Validate; enforce the payload limit (`SENDHOOK_MAX_PAYLOAD_BYTES`, default 256 KB); upsert the tenant; resolve matching endpoints. In ONE transaction, insert the message and its deliveries (`status=pending`, `next_attempt_at=now()`). In Postgres mode, the same transaction runs `pg_notify('sendhook_deliveries', '')`, which fires on commit. In Redis mode, `XADD` the delivery IDs after commit.
+1. **Ingest.** Validate, and enforce the payload limit (`SENDHOOK_MAX_PAYLOAD_BYTES`, default 256 KB, measured on the stored JSON text). Then, in ONE transaction: find the tenant or create it, pick its matching endpoints, and insert the message and its deliveries (`status=pending`, `next_attempt_at=now()`). The tenant and the picked endpoints are locked `FOR KEY SHARE`, so deleting one of them waits for the transaction instead of failing it. In Postgres mode, the same transaction runs `pg_notify('sendhook_deliveries', '')` when it created a delivery; the notification fires on commit. In Redis mode, `XADD` the delivery IDs after commit.
 2. **Claim.** A worker takes a batch of due delivery IDs from the queue. Each claimed row gets a fresh random `lock_token`, the fencing token.
 3. **Pre-flight.** Load the delivery and its endpoint.
    - **Paused endpoint:** the delivery stays `pending` and is retried later.

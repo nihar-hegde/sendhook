@@ -5,6 +5,10 @@ import {
   type ApiKeyRepository,
 } from "./repositories/api-keys.ts";
 import {
+  projectDeliveries,
+  type DeliveryRepository,
+} from "./repositories/deliveries.ts";
+import {
   projectEndpoints,
   tenantEndpoints,
   type ProjectEndpointRepository,
@@ -15,6 +19,10 @@ import {
   projectEventTypes,
   type EventTypeRepository,
 } from "./repositories/event-types.ts";
+import {
+  projectMessages,
+  type MessageRepository,
+} from "./repositories/messages.ts";
 import {
   projectTenants,
   type TenantRepository,
@@ -37,6 +45,10 @@ export interface ProjectScope {
   readonly eventTypes: EventTypeRepository;
   /** Endpoints by ID, across the project's tenants. */
   readonly endpoints: ProjectEndpointRepository;
+  /** Events as the operator sent them: ingest, and reads by message ID. */
+  readonly messages: MessageRepository;
+  /** Deliveries by ID, with their attempts. */
+  readonly deliveries: DeliveryRepository;
 }
 
 export function forProject(db: Database, projectId: ProjectId): ProjectScope {
@@ -46,6 +58,8 @@ export function forProject(db: Database, projectId: ProjectId): ProjectScope {
     tenants: projectTenants(db, projectId),
     eventTypes: projectEventTypes(db, projectId),
     endpoints: projectEndpoints(db, projectId),
+    messages: projectMessages(db, projectId),
+    deliveries: projectDeliveries(db, projectId),
   };
 }
 

@@ -1,4 +1,8 @@
-import { eventTypeNamePattern, maxEventTypeNameLength } from "@sendhook/core";
+import {
+  eventTypeNamePattern,
+  eventTypeNameRule,
+  maxEventTypeNameLength,
+} from "@sendhook/core";
 import { z } from "zod";
 import { isoDateTime, jsonValue, listOf, storableString } from "./common.ts";
 
@@ -8,10 +12,7 @@ import { isoDateTime, jsonValue, listOf, storableString } from "./common.ts";
 export const eventTypeName = z
   .string()
   .max(maxEventTypeNameLength)
-  .regex(
-    eventTypeNamePattern,
-    "Use lowercase dotted segments that start with a letter, like invoice.paid.",
-  )
+  .regex(eventTypeNamePattern, eventTypeNameRule)
   .meta({ example: "invoice.paid" });
 
 const description = storableString.min(1).max(500);

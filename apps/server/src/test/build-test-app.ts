@@ -81,10 +81,12 @@ export async function buildTestApp(
   const db = createDatabase(pool);
   const secretBox = SecretBox.create([{ id: "test", key: randomBytes(32) }]);
   const audit: AuditEvent[] = [];
+  const maxPayloadBytes = options.maxPayloadBytes ?? 1024 * 1024;
   const services = createServices({
     db,
     secretBox,
     allowPrivateUrls: false,
+    maxPayloadBytes,
     audit: (event) => audit.push(event),
   });
   const app = await buildApp({
@@ -94,7 +96,7 @@ export async function buildTestApp(
         : { level: "debug", destination: options.logDestination },
     ),
     services,
-    maxPayloadBytes: options.maxPayloadBytes ?? 1024 * 1024,
+    maxPayloadBytes,
     checkReadiness: () => pingDatabase(pool),
   });
   await app.ready();

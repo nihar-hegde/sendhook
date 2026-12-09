@@ -17,7 +17,13 @@ export type {
   ApiKeyService,
   CreatedApiKey,
 } from "./services/api-keys.ts";
+export type { DeliveryService } from "./services/deliveries.ts";
 export type { EndpointService } from "./services/endpoints.ts";
+export type {
+  EventService,
+  SendEventInput,
+  SendOptions,
+} from "./services/events.ts";
 export type { EventTypeService } from "./services/event-types.ts";
 export type { Project, ProjectService } from "./services/projects.ts";
 export type { TenantService } from "./services/tenants.ts";

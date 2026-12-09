@@ -68,6 +68,8 @@ export type { EncryptionKey, SecretBoxOptions } from "./secret-box.ts";
 export { signWebhook } from "./signing.ts";
 export type { SignWebhookInput, WebhookHeaders } from "./signing.ts";
 
+export type { SqlExecutor } from "./sql-executor.ts";
+
 export {
   apiKeyDisplayPrefix,
   generateApiKey,
@@ -80,6 +82,7 @@ export type { TokenOptions } from "./tokens.ts";
 export {
   checkEndpointUrl,
   eventTypeNamePattern,
+  eventTypeNameRule,
   isBlockedAddress,
   isEventTypeName,
   isProjectSlug,
@@ -88,5 +91,6 @@ export {
   maxEventTypeNameLength,
   projectSlugPattern,
   tenantExternalIdPattern,
+  tenantExternalIdRule,
 } from "./validation.ts";
 export type { EndpointUrlOptions, EndpointUrlProblem } from "./validation.ts";

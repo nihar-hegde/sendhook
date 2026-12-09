@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 3 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 4 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -215,7 +215,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 1 | ✅ **Done 2026-12-06** (notes in §9). **Schema.** Migration `0002` (§4.2); the schema files; `db:check` | Sonnet; Opus reads the SQL | `pnpm test:integration` | `feat(db): payload as text and a project on deliveries` |
 | 2 | ✅ **Done 2026-12-06** (notes in §9). **Core.** Signing, payload, body, outcome table, error codes; `isolatedDeclarations` in core; tests 1 to 4 | Sonnet, from Opus's function signatures; Opus reviews line by line | `pnpm check` | `feat(core): signing, payload serialization and delivery outcomes` |
 | 3 | ✅ **Done 2026-12-08** (notes in §9). **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
-| 4 | **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
+| 4 | ✅ **Done 2026-12-08** (notes in §9). **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
 | 5 | **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
 | 6 | **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY, the two config variables; test 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
 | 7 | **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
@@ -410,3 +410,112 @@ A Sonnet subagent built this from Opus's brief. Opus reviewed it, rewrote how th
 **Docs:** `CLAUDE.md` gained the `pnpm mock-receiver` command, the two layout lines and the `waitFor` sentence. Its "Current milestone" line also changed from 1 to 2; that wasn't in this plan's list, and the author was told.
 
 **Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm test:integration` passes (85).
+
+### Step 4 notes (2026-12-08)
+
+Opus wrote the two parts that carry the guarantees: the transaction helper and the ingest statements. A Sonnet subagent built the rest from Opus's brief: the contracts, the two read queries, the two services and the wiring. Opus read every line, ran the checks and did the bug round.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `packages/core` | `SqlExecutor`, the interface from spec §5. Two error codes, `message_not_found` and `delivery_not_found` (both 404). The two sentences a client is told when a tenant ID or an event type is malformed, so the API schema and the service use the same words. |
+| `packages/db` | `inTransaction(db, work)`. `ingest.ts`, the statements that store an event. Two new parts of the project scope: `forProject(…).messages` (`ingest`, `find`) and `forProject(…).deliveries` (`find`). |
+| `packages/sendhook` | `services.events` (`send`, `get`) and `services.deliveries` (`get`). `createServices` now takes `maxPayloadBytes`. |
+| `packages/contracts` | `events.ts` and `deliveries.ts`: the request and response shapes for the three routes of step 5. |
+
+**How an event is stored**
+
+One transaction, five statements, all filtered on the caller's project:
+
+1. Find the tenant by the operator's ID. If there is none, create it.
+2. Pick that tenant's endpoints that are `active` and subscribed to this event type (an empty filter means every type).
+3. Insert the message.
+4. Insert one `pending` delivery per picked endpoint.
+5. If a delivery was created, `pg_notify` the workers. Postgres sends it on commit.
+
+`send()` runs these through a `SqlExecutor`. With `{ tx }` that is the caller's transaction. Without it, `inTransaction` opens one and passes its connection. There is one copy of the SQL.
+
+**Choices made here**
+
+- **The tenant is looked up first and inserted only when missing.** The plan said "upsert". One upsert per event would rewrite the tenant row every time, and a tenant's events would wait for one another on that row's lock. The bug round confirmed it: with an upsert on every event, three probe tests failed.
+- **The tenant and the picked endpoints are locked `FOR KEY SHARE`.** Without it, deleting a tenant or an endpoint while an event for it is being stored makes the insert fail on a foreign key, and the caller gets a 500. With it, the delete waits. It is the lock a foreign-key check takes anyway, so it blocks neither other sends nor a pause.
+- **Deliveries are inserted 1,000 at a time.** A row binds five values and a statement can bind 65,535, so one INSERT would fail for a tenant with about 13,000 endpoints.
+- **The message, delivery and new-tenant IDs are made inside the ingest**, not in the service as in milestone 1. Only the ingest knows how many deliveries there are.
+- **Every bound value is a string, and every row read back has one column, `id`** (ADR 0017). The probe printed each statement's values and checked their types. A driver that renames columns can't rename `id`.
+- **The executor's result is parsed with Zod.** A wrong shape is `internal_error`: it means a broken adapter, not a bad request.
+- **`sqlBuilder` is a Drizzle handle with no connection** (`drizzle.mock`). It builds statements and can't run any.
+- **`Database` now includes `$client`**, the pool, so `inTransaction` can take a connection without the services holding a second handle.
+- **A failed ROLLBACK destroys the connection.** Postgres then aborts the transaction, and the error that caused the rollback is the one reported.
+- **`SqlExecutor` lives in `core`.** The public package may expose `core`'s types (ADR 0018), so it needs no second copy.
+- **The service checks the two formats again.** The REST schema already did, but `send` is also the library's entry point, and it is the call that creates tenants.
+- **The payload limit is measured in bytes of the stored text.** Over the limit is 413 `payload_too_large`, with `details.maxBytes`.
+
+**Contract choices** (nothing is released, so each is still cheap to change)
+
+- The paths will be `/v1/events/:messageId` and `/v1/deliveries/:deliveryId`, like `:endpointId` today.
+- **An event read doesn't return the payload.** See the first open question below.
+- An event read gives `id`, `tenantId`, `eventType`, `createdAt` and, per delivery, `id`, `endpointId`, `status` and `attemptCount`.
+- A delivery read gives `id`, `messageId`, `endpointId`, `tenantId`, `status`, `attemptCount`, `lastAttemptAt`, `createdAt` and its attempts, oldest first. An attempt gives `id`, `attemptNo`, `startedAt`, `durationMs`, `responseStatus`, `responseBody`, `errorCode` and `errorMessage`.
+- Never returned: the lease columns, and an attempt's request and response headers. M3 and M4 add fields when a screen needs them.
+- `errorCode` is a string, not an enum. During a rolling deploy an older server must be able to return a code a newer worker wrote.
+- A delivery and its attempts are read in one statement, so the project filter is in the statement that reads the attempts (ADR 0016).
+
+**Tests: none in this commit.** The plan has step 5 cover this step through the REST API. To check the code now, Opus wrote a throwaway file of 12 tests that call the services against real Postgres, ran it, and deleted it. It passed three times in a row.
+
+| The probe checked | |
+| --- | --- |
+| Fan-out | Only the tenant's own active, subscribed endpoints get a delivery. Not a paused one, not one for another type, not another tenant's, not the same tenant ID in another project. |
+| Stored exactly | The payload text is stored unchanged (`9007199254740993`, `1.0`, `1e2`). |
+| Unknown tenant | Created once. A second event doesn't touch the tenant row. |
+| `{ tx }` | Rollback stores nothing. Before commit nothing is visible. After commit everything is. |
+| `inTransaction` | 25 failing runs leave no row and return every connection. A failing statement surfaces its own error. |
+| Input | Bad formats are 400 with both paths. Over the limit is 413; exactly the limit passes; multi-byte text is counted in bytes. |
+| A broken executor | Wrong column, wrong ID prefix, no `rows`, or nothing at all: `internal_error`. |
+| Reads | Another project gets 404 for the message and for the delivery. Attempts come back in order, without headers. |
+| Notify | One notification when a delivery was created, none otherwise. |
+| Races | 20 first events for one new tenant make one tenant. Deleting a tenant and two endpoints during 30 sends fails no send (5 rounds). |
+| Large fan-out | 2,001 endpoints get 2,001 deliveries. |
+
+**Bug round** (each bug put in, the probe run, the file restored and compared with a backup)
+
+| Injected bug | Caught by |
+| --- | --- |
+| Endpoints not filtered by tenant | Ten tests. The database refuses the cross-tenant delivery first. |
+| Tenant looked up without the project | **Nothing at first.** See below. |
+| Paused endpoints get deliveries | Fan-out |
+| The event-type filter is ignored | Fan-out |
+| No `FOR KEY SHARE` | Races (deletes during sends) |
+| Notify with no deliveries | Notify |
+| The batch loop skips a row | Large fan-out |
+| A failed transaction is committed | `inTransaction` |
+| The connection is never released | Seven tests |
+| The payload is measured in characters | Input |
+| The message read has no project filter | Reads |
+| The delivery read has no project filter | Reads |
+| The payload is re-serialized | Stored exactly |
+| The tenant is upserted on every event | Unknown tenant, and both race tests |
+
+**The bug that got through.** With the project filter taken off the tenant lookup, all 11 tests still passed. Both projects had a tenant `cus_fan`, and Postgres happened to return the caller's own row first. A twelfth test fixed it: project A sends an event for a tenant ID that exists **only** in project B. With the bug, the lookup finds B's tenant and the database refuses the message (`messages_tenant_fk`). Without it, A gets its own new tenant and B's endpoint gets nothing.
+
+**Carry into step 5**
+
+- Test 5 must include that case: a tenant ID that exists only in another project.
+- Repeat this bug round against the real tests.
+- Four probe cases aren't in the plan's test list: the two races, the large fan-out and the broken executor. Opus recommends keeping them as real tests. The author decides.
+- The probe file is `/private/tmp/claude-501/s/191337389692/scratchpad/ingest.probe.int.test.ts`. It is outside the repo and can disappear.
+
+**Open questions for the author**
+
+1. **Should `GET /v1/events/:messageId` return the payload?** `CLAUDE.md` lists full payloads among the things never returned. ADR 0013 expects reads that show one. Until that is settled, it isn't returned.
+2. **There is no cap on endpoints per tenant.** Fan-out, an event read and the delivery insert all grow with it. A cap would bound all three.
+3. **`pg_notify` at commit.** Postgres takes one cluster-wide lock while it commits a transaction that called NOTIFY, so those commits run one at a time. Spec §8 chose NOTIFY; M6's k6 run should measure it.
+
+**Worth knowing**
+
+- The OpenAPI snapshot changed: the two new error codes, and the `Health` block moved further down. Components are listed in the order the contract files load, and `events.ts` now loads `tenants.ts` earlier. The subagent stopped and reported the extra change instead of accepting it; Opus read the diff and accepted it.
+- No statement in ingest uses `LIMIT`, because Drizzle binds its number as a value.
+
+**Docs:** spec §8, step 1 (the order inside the transaction, the lock, when the notification is sent).
+
+**Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (85).

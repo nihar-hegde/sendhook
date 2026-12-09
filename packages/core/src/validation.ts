@@ -135,6 +135,13 @@ export const maxEventTypeNameLength = 128;
 export const eventTypeNamePattern: RegExp =
   /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 
+/**
+ * What a client is told when an event type doesn't match the pattern. Shared by the API
+ * schema and the events service.
+ */
+export const eventTypeNameRule =
+  "Use lowercase dotted segments that start with a letter, like invoice.paid.";
+
 export function isEventTypeName(value: string): boolean {
   return (
     value.length <= maxEventTypeNameLength && eventTypeNamePattern.test(value)
@@ -160,6 +167,13 @@ export function isProjectSlug(value: string): boolean {
  */
 export const tenantExternalIdPattern: RegExp =
   /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+
+/**
+ * What a client is told when a tenant ID doesn't match the pattern. Shared by the API
+ * schema and the events service.
+ */
+export const tenantExternalIdRule =
+  "Use 1–256 letters, digits, '.', '_', ':' or '-', starting with a letter or digit.";
 
 export function isTenantExternalId(value: string): boolean {
   return tenantExternalIdPattern.test(value);
