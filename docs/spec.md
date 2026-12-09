@@ -241,7 +241,7 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
    - **Circuit open** (`circuit_open_until > now()`): reschedule to `circuit_open_until` without counting an attempt.
    - **Endpoint already at its in-flight limit on this worker** (`SENDHOOK_ENDPOINT_CONCURRENCY`): reschedule 1 s later without counting an attempt. This stops one slow endpoint from taking every worker slot.
 4. **Send.** Sign and POST through the undici Agent, with the SSRF-validating lookup (below), a 3 s connect timeout and a 10 s total timeout (`AbortSignal.timeout`). Don't follow redirects (a 3xx counts as a failure). Read at most 4 KB of the response body, then destroy the socket.
-5. **Record.** Insert an `attempts` row. Update the delivery (attempt_count, status, next_attempt_at, last_attempt_at) `WHERE id = $1 AND lock_token = $2`. If no row matches, the lease was lost to another worker: keep the attempt row, skip the update and log at `warn`. Ack the queue entry.
+5. **Record.** Insert an `attempts` row. Update the delivery (attempt_count, status, next_attempt_at, last_attempt_at) `WHERE id = $1 AND lock_token = $2`. If no row matches, the lease was lost to another worker: keep the attempt row, skip the update and log at `warn`. In Redis mode, ack the queue entry.
 6. **Classify.**
 
 | Result | Action |
@@ -261,29 +261,32 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 
 ```ts
 interface Queue {
-  enqueue(ids: string[]): Promise<void>;                     // no-op for Postgres (the row is the entry)
-  claim(workerId: string, max: number): Promise<Claim[]>;    // Claim = { id, lockToken }
-  ack(id: string): Promise<void>;
-  schedule(id: string, at: Date): Promise<void>;
+  claim(workerId: string, max: number): Promise<Claim[]>;  // Claim = { id, lockToken }
+  waitForWork(signal: AbortSignal): Promise<void>;         // a notification, the poll interval, an abort or close()
   close(): Promise<void>;
 }
 ```
 
-- **PostgresQueue** (default, and the only backend through 0.1.0). The `deliveries` table is the queue:
+The Redis backend adds `enqueue` (after ingest commits), `ack` (after the result is recorded) and `schedule` (a retry's time). The Postgres queue needs none of them: the `deliveries` row is the queue entry, and the worker's fenced write of the result moves it on.
+
+- **PostgresQueue** (default, and the only backend through 0.1.0). The `deliveries` table is the queue. A claim is one statement (`packages/db/src/engine.ts`):
   ```sql
-  UPDATE sendhook.deliveries
-  SET locked_until = now() + interval '60 seconds', locked_by = $1, lock_token = gen_random_uuid()
-  WHERE id IN (
+  WITH due AS MATERIALIZED (
     SELECT id FROM sendhook.deliveries
     WHERE status = 'pending' AND next_attempt_at <= now()
       AND (locked_until IS NULL OR locked_until < now())
     ORDER BY next_attempt_at
     LIMIT $2
     FOR UPDATE SKIP LOCKED)
-  RETURNING id, lock_token;
+  UPDATE sendhook.deliveries AS delivery
+  SET locked_until = now() + interval '60 seconds', locked_by = $1, lock_token = gen_random_uuid()
+  FROM due
+  WHERE delivery.id = due.id
+  RETURNING delivery.id, delivery.lock_token;
   ```
-  An expired `locked_until` means a crashed worker's rows are picked up again, so no outbox sweep is needed.
-  - **Waking workers:** each worker `LISTEN`s on `sendhook_deliveries` over a dedicated connection and also polls as a fallback (500 ms, backing off to 5 s when idle).
+  An expired `locked_until` means a crashed worker's rows are picked up again, so no outbox sweep is needed. The rows are picked in a materialized CTE, which runs once. Written as `WHERE id IN (subquery)`, the planner may run the subquery more than once, and with `SKIP LOCKED` a later run can pick other rows, leasing more than `max`.
+  - **Waking workers:** each worker `LISTEN`s on `sendhook_deliveries` over a dedicated connection and also polls as a fallback: 500 ms after a claim that found work, doubling after each claim that found none, up to 5 s. A notification that arrives while a claim runs makes the next wait return at once, so it isn't lost.
+  - **A lost listen connection** is reported (the worker logs it at `warn`) and opened again on the worker's next wait; until then the worker polls. The first one is opened at startup, and startup fails if it can't be.
   - **Poolers:** LISTEN needs a session connection, and transaction-mode poolers (PgBouncer, pooled Supabase or Neon URLs) break it. LISTEN therefore uses `SENDHOOK_DATABASE_DIRECT_URL` when set; without it, workers only poll.
   - **Serverless Postgres:** polling keeps it awake. Document this.
 - **RedisStreamsQueue** (after 0.1.0). Client: node-redis. Tested on Redis 8 and Valkey 9.

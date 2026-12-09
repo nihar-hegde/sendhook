@@ -1,7 +1,12 @@
 // Public surface of @sendhook/db. Every export is listed by name.
 
-export { createDatabase, createPool, pingDatabase } from "./client.ts";
-export type { Database, PoolOptions } from "./client.ts";
+export {
+  createClient,
+  createDatabase,
+  createPool,
+  pingDatabase,
+} from "./client.ts";
+export type { ClientOptions, Database, PoolOptions } from "./client.ts";
 
 export type { NewEvent } from "./ingest.ts";
 export { inTransaction } from "./transaction.ts";

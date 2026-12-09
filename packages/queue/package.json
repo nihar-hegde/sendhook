@@ -1,0 +1,28 @@
+{
+  "name": "@sendhook/queue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sendhook's delivery queue: the Queue interface and PostgresQueue (spec §8).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@sendhook/core": "workspace:*",
+    "@sendhook/db": "workspace:*",
+    "pg": "catalog:"
+  },
+  "devDependencies": {
+    "@sendhook/testing": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-orm": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

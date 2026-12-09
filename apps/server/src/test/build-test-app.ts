@@ -3,11 +3,11 @@ import { Redacted, SecretBox } from "@sendhook/core";
 import {
   createDatabase,
   createPool,
-  migrate,
   pingDatabase,
   type Database,
 } from "@sendhook/db";
-import { createTestDatabase, type DatabaseTemplate } from "@sendhook/testing";
+import { migratedTemplate } from "@sendhook/db/testing";
+import { createTestDatabase } from "@sendhook/testing";
 import type { DestinationStream } from "pino";
 import {
   createServices,
@@ -23,23 +23,6 @@ import { createLogger } from "../logger.ts";
 // Builds the real app, wired like main.ts, on a fresh database per test file. Tests talk
 // to it through `app.inject()`, the same HTTP handling a real request gets, without a
 // port.
-
-/** Same name and preparation as db's own tests, so one template serves every file. */
-const migratedTemplate: DatabaseTemplate = {
-  name: "sendhook_migrated",
-  prepare: async (url) => {
-    const pool = createPool({
-      url: new Redacted(url),
-      applicationName: "sendhook-test",
-      onIdleError: () => undefined,
-    });
-    try {
-      await migrate(pool);
-    } finally {
-      await pool.end();
-    }
-  },
-};
 
 export interface TestApp {
   readonly app: App;

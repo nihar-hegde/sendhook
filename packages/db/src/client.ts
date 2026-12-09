@@ -1,6 +1,6 @@
 import type { Redacted } from "@sendhook/core";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { schema } from "./schema/index.ts";
 
 export interface PoolOptions {
@@ -17,24 +17,54 @@ export interface PoolOptions {
 }
 
 /**
- * A connection pool with every timeout set, so no query or connection can hang forever
+ * Every connection we open has these timeouts, so no query or connection can hang forever
  * (CLAUDE.md → Resource limits):
  * - connecting gives up after 5 s
  * - a statement is cancelled after 10 s
  * - a session idle inside a transaction is ended after 30 s, so it can't hold locks
  */
+const connectionLimits = {
+  connectionTimeoutMillis: 5000,
+  statement_timeout: 10_000,
+  idle_in_transaction_session_timeout: 30_000,
+} as const;
+
+/** A connection pool. Idle connections are closed after 30 s. */
 export function createPool(options: PoolOptions): Pool {
   const pool = new Pool({
     connectionString: options.url.reveal(),
     application_name: options.applicationName,
     max: options.max ?? 10,
-    connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30_000,
-    statement_timeout: 10_000,
-    idle_in_transaction_session_timeout: 30_000,
+    ...connectionLimits,
   });
   pool.on("error", options.onIdleError);
   return pool;
+}
+
+export interface ClientOptions {
+  readonly url: Redacted<string>;
+  /** Shown in `pg_stat_activity`, e.g. `sendhook-listen`. */
+  readonly applicationName: string;
+}
+
+/**
+ * One connection outside the pool, for a session that must stay open: the queue's LISTEN
+ * (spec §8). It isn't connected yet. The caller connects it, listens for its `error`
+ * event (without a listener, Node crashes the process) and ends it.
+ *
+ * TCP keepalive starts probing after 10 s of silence, so a connection the network dropped
+ * without closing it is noticed in minutes rather than the operating system's default of
+ * two hours.
+ */
+export function createClient(options: ClientOptions): Client {
+  return new Client({
+    connectionString: options.url.reveal(),
+    application_name: options.applicationName,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+    ...connectionLimits,
+  });
 }
 
 /**

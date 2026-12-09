@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 5 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 6 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -42,7 +42,7 @@ Words used below: a **tenant** is one of the operator's customers; an **endpoint
 
 ## 2. Decisions to confirm
 
-All ten were confirmed by the author on 2026-12-06. D5 and D6 change a rule in `CLAUDE.md`; that edit lands with the step that builds each one (steps 8 and 6).
+All ten were confirmed by the author on 2026-12-06. D5 and D6 change a rule in `CLAUDE.md`. Both edits landed in step 6, because the claim is the first engine operation (see its notes).
 
 | # | Decision | Recommendation | Why |
 | --- | --- | --- | --- |
@@ -217,9 +217,9 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 3 | ✅ **Done 2026-12-08** (notes in §9). **Test kit.** The mock receiver and `waitFor` in `packages/testing`; `apps/mock-receiver`; `pnpm mock-receiver` | Sonnet | a smoke test of the receiver | `test: mock receiver and waitFor` |
 | 4 | ✅ **Done 2026-12-08** (notes in §9). **Ingest.** `SqlExecutor`, the ingest statements, the events service, the contracts for the three routes | Sonnet; Opus designs and reviews the scoping | covered by step 5 | `feat(sendhook): transactional event ingest` |
 | 5 | ✅ **Done 2026-12-09** (notes in §9). **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
-| 6 | **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY, the two config variables; test 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
+| 6 | ✅ **Done 2026-12-09** (notes in §9). **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY; test 8. The two config variables moved to step 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
 | 7 | **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
-| 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role; tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
+| 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role, the two config variables (from step 6); tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
 | 9 | **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
 | 10 | **CLI and docs.** `sendhook worker`; test 16; spec, `CLAUDE.md` (D5, D6, the layout, the commands) and `docs/state.md` | Sonnet for the CLI; Haiku for the doc sync; Opus reviews | `pnpm check` and `pnpm test` | `feat(cli): worker command` and `docs: record milestone 2` |
 | 11 | **Final check.** A fresh clone, the full suite, the demo from "Done when", a last round of injected bugs | Opus | everything in "Done when" | none |
@@ -583,3 +583,70 @@ Fastify reads the body as text. The events plugin's parser keeps a copy of that 
 **Docs:** spec §6 (identifiers in paths, the stored payload, `idempotencyKey` arriving in M3, no payload in the event read).
 
 **Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (104). The step's test files passed three runs in a row.
+
+### Step 6 notes (2026-12-09)
+
+Opus wrote the brief, the claim statement and `createClient`. A Sonnet subagent wrote the tests first, saw them fail on the missing package, then wrote the queue. Opus read every line, made four small fixes, added two tests after the bug round, ran the checks and updated the docs.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `packages/db/src/engine.ts` (`@sendhook/db/engine`) | The engine operations module (D5): `claimDeliveries`, the `Claim` type and `deliveriesChannel`, which ingest now imports. |
+| `packages/db/src/client.ts` | `createClient`: one connection outside the pool, with the pool's timeouts and TCP keepalive, for LISTEN. |
+| `packages/db/src/testing.ts` (`@sendhook/db/testing`) | `migratedTemplate`, the test database template that three test files each had a copy of. |
+| `packages/queue` | `Queue` (`claim`, `waitForWork`, `close`) and `createPostgresQueue`. |
+| Tests | `packages/queue/src/queue.int.test.ts`: seven in a suite the Redis backend will join (M7), and four for PostgresQueue only. |
+
+**Choices made here**
+
+- **The claim picks its rows in a `MATERIALIZED` CTE,** not `WHERE id IN (subquery)` as the spec's draft had it. The planner may run an `IN` subquery more than once, and with `SKIP LOCKED` a later run can pick other rows, so more than `max` could be leased. A materialized CTE runs once.
+- **The lease is a fixed 60 seconds in the SQL,** not an option: tests move `locked_until` back instead of waiting for it, so nothing needs a shorter lease.
+- **The interface is `claim`, `waitForWork` and `close`.** The spec's `enqueue`, `ack` and `schedule` would do nothing for Postgres (the row is the queue entry, and the worker's fenced write of the result moves it on), so they arrive with the Redis backend. `waitForWork` is new: how a worker waits is backend-specific (Postgres: a notification or a timer; Redis: a blocking read).
+- **A notification that arrives during a claim isn't lost.** It sets a flag that makes the next wait return at once; a claim clears the flag before it starts.
+- **The listen connection opens at startup, and startup fails if it can't.** If it drops later, the queue reports it through `onError`, polls meanwhile, and opens it again on the next wait, with no timers of its own. Opening it again counts as a wake-up, because notifications may have been missed.
+- **D5 and D6 both landed in `CLAUDE.md` now,** not D5 in step 8: the claim is already unscoped data access, so the rule had to name it in this step.
+- **The two config variables moved to step 8** (the author's decision, 2026-12-09). Spec §10 accepts a variable only once code reads it, and nothing reads them before the `worker` role exists. The queue takes them as options: `listen.url` and the worker's `max`.
+
+**Bug round** (each bug put in, the queue tests run, the file restored and compared with its copy)
+
+| Injected bug | Caught by |
+| --- | --- |
+| Rows picked without any lock | Two workers at once |
+| `FOR UPDATE` without `SKIP LOCKED` | **Nothing, as expected.** Workers then wait for each other's rows instead of skipping them; Postgres still re-checks the lease, so no delivery is leased twice. Only speed suffers. |
+| Status not checked | Three tests |
+| Due time not checked | Not-due-or-not-pending |
+| Lease not checked | Two workers at once, and the lease test |
+| No `ORDER BY` | **Nothing.** The scan uses `deliveries_due_idx`, which returns rows in due order anyway. The `ORDER BY` is what guarantees it. |
+| One more than `max` | Two workers at once, and oldest-first |
+| The old lock token kept on a new lease | The lease test |
+| The lease already expired when taken | Two workers at once, and the lease test |
+| Notify with no deliveries (carried over from step 5) | The notification test |
+| No notification at all | Three tests |
+| A claim keeps the wake-up flag | The wake-up test |
+| A wait ignores the wake-up flag | The lost-connection test |
+| A notification wakes nobody | The wake-up test |
+| A lost connection is not forgotten | The lost-connection test |
+| The abort listener piles up | **Nothing at first.** Caught once the "no listener left on the signal" test was added. |
+| The poll timer is not cleared | **Nothing.** A wait that already ended keeps its timer until it fires (at most 5 s). Harmless, but it can hold a process open that long at shutdown. |
+| The poll interval never resets | **Nothing.** Only speed in poll-only mode: up to 5 s instead of 0.5 s after the queue was idle. Testing it would mean measuring time. |
+| Not listening at startup | Two tests |
+| A failed listen at startup ignored | **Nothing at first.** Caught once the "refuses to start" test was added. |
+
+**Carry into step 8**
+
+- **The record step must clear the lease** (`locked_until`, `locked_by`) in its fenced update. Otherwise a delivery pushed back (D8, and every retry in M3) can't be claimed before its 60-second lease runs out, whatever its `next_attempt_at` says.
+- The two variables: `SENDHOOK_DATABASE_DIRECT_URL` becomes `listen.url`, and `SENDHOOK_WORKER_CONCURRENCY` caps the claims in flight.
+- The worker passes one `AbortSignal` to every wait, claims as many as it has free slots, waits only after a claim that found fewer than it asked for, and closes the queue on `stop()`.
+- During a database outage `onError` fires on every wait (every 0.5 to 5 s). The worker may want to log the first and count the rest.
+
+**Worth knowing**
+
+- `claim` is unscoped, so the queue tests mark every delivery `succeeded` after each test, or the next test would claim them.
+- The "two workers" test claims in rounds of 20 concurrent claims until all 40 deliveries are leased, because `SKIP LOCKED` lets one round miss rows another claim is holding.
+- The notification test listens on a second, "fence" channel: Postgres delivers notifications in commit order, so once the fence arrives, every notification committed before it has arrived too. That is how the test shows that something did *not* happen without waiting.
+- The lost-connection test ends the listen connection with `pg_terminate_backend`.
+
+**Docs:** spec §8 (the `Queue` interface, the claim statement, waking workers, a lost listen connection, "In Redis mode, ack the queue entry"); `CLAUDE.md` (the dependency direction, D6; the engine operations as the third kind of unscoped access, D5).
+
+**Checks:** `pnpm check` passes (227 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (115). The queue tests passed three runs in a row.
