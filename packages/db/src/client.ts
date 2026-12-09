@@ -55,9 +55,21 @@ export async function pingDatabase(
   await pool.query(query);
 }
 
-export type Database = NodePgDatabase<typeof schema>;
+/** camelCase in TypeScript, snake_case in SQL. */
+const drizzleOptions = { schema, casing: "snake_case" } as const;
 
-/** A typed Drizzle handle over the pool. camelCase in TypeScript, snake_case in SQL. */
+/** A typed Drizzle handle over the pool. `$client` is the pool itself. */
+export type Database = NodePgDatabase<typeof schema> & {
+  readonly $client: Pool;
+};
+
 export function createDatabase(pool: Pool): Database {
-  return drizzle({ client: pool, schema, casing: "snake_case" });
+  return drizzle({ client: pool, ...drizzleOptions });
 }
+
+/**
+ * Builds statements and runs none: it has no connection. Ingest compiles its statements
+ * here (`toSQL()`) and hands the text and values to a `SqlExecutor`, which may be the
+ * caller's own transaction (spec §5).
+ */
+export const sqlBuilder = drizzle.mock(drizzleOptions);

@@ -8,6 +8,9 @@
 export { errorResponseSchema, paginationQuerySchema } from "./common.ts";
 export type { ErrorResponse, PaginationQuery } from "./common.ts";
 
+export { deliveryParamsSchema, deliverySchema } from "./deliveries.ts";
+export type { Delivery, DeliveryParams } from "./deliveries.ts";
+
 export {
   createdEndpointSchema,
   createEndpointBodySchema,
@@ -41,6 +44,14 @@ export type {
   EventTypeParams,
   UpdateEventTypeBody,
 } from "./event-types.ts";
+
+export {
+  eventParamsSchema,
+  eventSchema,
+  sendEventBodySchema,
+  sentEventSchema,
+} from "./events.ts";
+export type { Event, EventParams, SendEventBody, SentEvent } from "./events.ts";
 
 export { healthSchema } from "./health.ts";
 export type { Health } from "./health.ts";

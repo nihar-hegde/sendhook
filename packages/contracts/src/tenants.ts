@@ -1,16 +1,13 @@
-import { tenantExternalIdPattern } from "@sendhook/core";
+import { tenantExternalIdPattern, tenantExternalIdRule } from "@sendhook/core";
 import { z } from "zod";
 import { isoDateTime, listOf, storableString } from "./common.ts";
 
 // A tenant is addressed by the operator's own ID for that customer (`cus_123`), so the
 // API's `id` is the external ID. Sendhook's internal `ten_` ID never leaves the server.
 
-const tenantExternalId = z
+export const tenantExternalId = z
   .string()
-  .regex(
-    tenantExternalIdPattern,
-    "Use 1–256 letters, digits, '.', '_', ':' or '-', starting with a letter or digit.",
-  )
+  .regex(tenantExternalIdPattern, tenantExternalIdRule)
   .meta({
     description: "Your own ID for this customer.",
     example: "cus_123",

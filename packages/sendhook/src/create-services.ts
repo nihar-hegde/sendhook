@@ -6,9 +6,14 @@ import {
   type ApiKeyService,
 } from "./services/api-keys.ts";
 import {
+  createDeliveryService,
+  type DeliveryService,
+} from "./services/deliveries.ts";
+import {
   createEndpointService,
   type EndpointService,
 } from "./services/endpoints.ts";
+import { createEventService, type EventService } from "./services/events.ts";
 import {
   createEventTypeService,
   type EventTypeService,
@@ -25,6 +30,8 @@ export interface ServicesOptions {
   readonly secretBox: SecretBox;
   /** `SENDHOOK_ALLOW_PRIVATE_URLS`: development only. */
   readonly allowPrivateUrls: boolean;
+  /** `SENDHOOK_MAX_PAYLOAD_BYTES`: the largest event payload accepted. */
+  readonly maxPayloadBytes: number;
   readonly audit: AuditSink;
 }
 
@@ -44,6 +51,8 @@ export interface Services {
   readonly tenants: TenantService;
   readonly eventTypes: EventTypeService;
   readonly endpoints: EndpointService;
+  readonly events: EventService;
+  readonly deliveries: DeliveryService;
 }
 
 export function createServices(options: ServicesOptions): Services {
@@ -53,5 +62,7 @@ export function createServices(options: ServicesOptions): Services {
     tenants: createTenantService(options.db, options.audit),
     eventTypes: createEventTypeService(options.db),
     endpoints: createEndpointService(options),
+    events: createEventService(options),
+    deliveries: createDeliveryService(options.db),
   };
 }

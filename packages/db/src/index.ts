@@ -3,6 +3,9 @@
 export { createDatabase, createPool, pingDatabase } from "./client.ts";
 export type { Database, PoolOptions } from "./client.ts";
 
+export type { NewEvent } from "./ingest.ts";
+export { inTransaction } from "./transaction.ts";
+
 export { summarizeDatabaseError } from "./loggable-error.ts";
 export type { DatabaseErrorSummary } from "./loggable-error.ts";
 
@@ -21,6 +24,11 @@ export type {
   NewApiKey,
 } from "./repositories/api-keys.ts";
 export type {
+  AttemptRecord,
+  DeliveryRecord,
+  DeliveryRepository,
+} from "./repositories/deliveries.ts";
+export type {
   EndpointChanges,
   EndpointRecord,
   NewEndpoint,
@@ -34,6 +42,11 @@ export type {
   EventTypeRow,
   NewEventType,
 } from "./repositories/event-types.ts";
+export type {
+  MessageDeliveryRecord,
+  MessageRecord,
+  MessageRepository,
+} from "./repositories/messages.ts";
 export type { NewProject, ProjectRow } from "./repositories/projects.ts";
 export type {
   TenantChanges,
