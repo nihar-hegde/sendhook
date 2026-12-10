@@ -20,12 +20,17 @@ catalog:
   fastify: ^5.12.8
   fastify-type-provider-zod: ^7.0.0
   knip: ^6.49.0
+  # Test-only (ADR 0017): drive the transaction helpers with the real libraries. Never a
+  # dependency of a published package.
+  kysely: ^0.29.9
   # Types only. A required peer of fastify-type-provider-zod (strictPeerDependencies).
   openapi-types: ^12.1.3
   oxlint: ^1.96.0
   oxlint-tsgolint: ^7.0.2009
   pg: ^8.23.1
   pino: ^10.4.0
+  # Test-only (ADR 0017), like kysely. Its Unlicense is a recorded exception.
+  postgres: ^4.2.0
   prettier: ^3.10.1
   standardwebhooks: ^1.4.2
   turbo: ^2.11.13

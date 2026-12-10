@@ -3,7 +3,7 @@ import {
   createApiKeyService,
   createProjectService,
   type Caller,
-} from "sendhook";
+} from "sendhook/internals";
 import type { Io } from "../output.ts";
 import { migrateCommand } from "./migrate.ts";
 

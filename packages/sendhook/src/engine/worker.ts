@@ -7,7 +7,7 @@ import {
   type Redacted,
   type SecretBox,
 } from "@sendhook/core";
-import type { Database } from "@sendhook/db";
+import { toLoggableError, type Database } from "@sendhook/db";
 import {
   loadDelivery,
   postponeDelivery,
@@ -15,20 +15,12 @@ import {
   type Claim,
 } from "@sendhook/db/engine";
 import { createPostgresQueue, type Queue } from "@sendhook/queue";
+import type { Logger } from "../library/types.ts";
 import { createSender, type Sender } from "./sender.ts";
 
 // The delivery worker (spec §8, the M2 plan's §4.8): claim deliveries, send each one and
 // record the result. Every step is safe to run twice, because a delivery whose worker
 // died is claimed again when its lease runs out (guarantee 2).
-
-/** The logging the worker needs. A pino logger satisfies it. */
-export interface EngineLogger {
-  child(bindings: Readonly<Record<string, unknown>>): EngineLogger;
-  debug(fields: object, message: string): void;
-  info(fields: object, message: string): void;
-  warn(fields: object, message: string): void;
-  error(fields: object, message: string): void;
-}
 
 export interface WorkerOptions {
   readonly db: Database;
@@ -39,7 +31,7 @@ export interface WorkerOptions {
   readonly concurrency: number;
   /** `SENDHOOK_DATABASE_DIRECT_URL`. Without it the worker only polls (spec §8). */
   readonly directDatabaseUrl: Redacted<string> | undefined;
-  readonly logger: EngineLogger;
+  readonly logger: Logger;
 }
 
 export interface Worker {
@@ -71,7 +63,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
             applicationName: "sendhook-worker-listen",
             onError: (error) => {
               logger.warn(
-                { err: error },
+                { err: toLoggableError(error) },
                 "The notification connection failed. Polling continues.",
               );
             },
@@ -172,7 +164,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
       }
     } catch (error) {
       log.error(
-        { err: error },
+        { err: toLoggableError(error) },
         "Delivering failed. The delivery is claimed again when its lease runs out.",
       );
     }
@@ -205,7 +197,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
         if (!claimsFailing) {
           claimsFailing = true;
           logger.warn(
-            { err: error },
+            { err: toLoggableError(error) },
             "Claiming deliveries failed. Retrying until it works.",
           );
         }

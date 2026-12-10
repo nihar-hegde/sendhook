@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import type { Services } from "sendhook";
+import type { Services } from "sendhook/internals";
 import { apiKeyAuth } from "../../api-key-auth.ts";
 import { apiKeySecurity } from "../../openapi.ts";
 import { deliveryRoutes } from "./deliveries.routes.ts";

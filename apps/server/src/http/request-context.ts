@@ -1,6 +1,6 @@
 import { SendhookError } from "@sendhook/core";
 import type { FastifyRequest } from "fastify";
-import type { Caller } from "sendhook";
+import type { Caller } from "sendhook/internals";
 
 declare module "fastify" {
   interface FastifyRequest {

@@ -1,6 +1,6 @@
 import { SendhookError } from "@sendhook/core";
 import type { onRequestAsyncHookHandler } from "fastify";
-import type { Services } from "sendhook";
+import type { Services } from "sendhook/internals";
 
 // `Authorization: Bearer shk_…`. The scheme is case-insensitive (RFC 9110). The token
 // itself is checked by `authenticate`.

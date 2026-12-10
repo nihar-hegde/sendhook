@@ -2,7 +2,7 @@ import { Redacted } from "@sendhook/core";
 import { createDatabase, createPool, projects } from "@sendhook/db";
 import { createTestDatabase, type TestDatabase } from "@sendhook/testing";
 import { eq } from "drizzle-orm";
-import { createApiKeyService } from "sendhook";
+import { createApiKeyService } from "sendhook/internals";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { run } from "./run.ts";
 

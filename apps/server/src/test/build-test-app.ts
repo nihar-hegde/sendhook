@@ -11,11 +11,12 @@ import { createTestDatabase } from "@sendhook/testing";
 import type { DestinationStream } from "pino";
 import {
   createServices,
+  startWorker,
   type AuditEvent,
   type Caller,
   type Services,
-} from "sendhook";
-import { startWorker, type Worker } from "sendhook/internals";
+  type Worker,
+} from "sendhook/internals";
 import { expect } from "vitest";
 import type { z } from "zod";
 import { buildApp, type App } from "../http/build-app.ts";

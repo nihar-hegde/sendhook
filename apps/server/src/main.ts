@@ -11,8 +11,7 @@ import {
   pingDatabase,
   type Database,
 } from "@sendhook/db";
-import { createServices } from "sendhook";
-import { startWorker } from "sendhook/internals";
+import { createServices, startWorker } from "sendhook/internals";
 import { buildApp } from "./http/build-app.ts";
 import { installCrashHandlers, installGracefulShutdown } from "./lifecycle.ts";
 import { createLogger, type Logger } from "./logger.ts";

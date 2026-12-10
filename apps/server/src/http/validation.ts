@@ -1,4 +1,5 @@
-import { validationFailed, type ValidationIssue } from "@sendhook/core";
+import { toValidationIssue } from "@sendhook/contracts";
+import { validationFailed } from "@sendhook/core";
 import type { FastifySchemaCompiler } from "fastify";
 import type { z } from "zod";
 
@@ -20,16 +21,7 @@ export const validatorCompiler: FastifySchemaCompiler<z.ZodType> =
     if (result.success) {
       return { value: result.data };
     }
-    return { error: validationFailed(result.error.issues.map(toIssue)) };
+    return {
+      error: validationFailed(result.error.issues.map(toValidationIssue)),
+    };
   };
-
-function toIssue(issue: z.core.$ZodIssue): ValidationIssue {
-  return {
-    // Keys are strings, and array positions numbers. A symbol can't come out of JSON
-    // parsing, but the type allows one, so it's turned into a string.
-    path: issue.path.map((key) =>
-      typeof key === "symbol" ? String(key) : key,
-    ),
-    message: issue.message,
-  };
-}

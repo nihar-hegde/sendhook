@@ -1,5 +1,5 @@
 import { Redacted, SendhookError } from "@sendhook/core";
-import { createDatabase, createPool } from "@sendhook/db";
+import { createDatabase, createPool, toLoggableError } from "@sendhook/db";
 import { createTestDatabase, type TestDatabase } from "@sendhook/testing";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -69,3 +69,21 @@ it("keeps a SendhookError's code, message and details, and walks its cause", () 
   expect(line).toContain('"variables":["DATABASE_URL"]');
   expect(line).toContain('"message":"inner"');
 });
+
+it("logs an error the engine has already formatted as it is", async () => {
+  const error = await failingQuery(sql`select ${"x"}::integer`);
+
+  // The worker formats errors itself, for loggers without this serializer, and the
+  // server's serializer then sees the formatted object. It must not format it again.
+  // Only `err` is compared: the lines' timestamps can differ.
+  const direct = loggedErr(error);
+  expect(direct).toMatchObject({ query: "select $1::integer" });
+  expect(loggedErr(toLoggableError(error))).toEqual(direct);
+});
+
+function loggedErr(error: unknown): unknown {
+  const line: unknown = JSON.parse(logged(error));
+  return typeof line === "object" && line !== null && "err" in line
+    ? line.err
+    : undefined;
+}
