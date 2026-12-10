@@ -2,7 +2,7 @@ import { Redacted, SendhookError, type SecretBox } from "@sendhook/core";
 import { z } from "zod";
 import { parseEncryptionKeys } from "./encryption-keys.ts";
 
-export const serverRoles = ["api", "all"] as const;
+export const serverRoles = ["api", "worker", "all"] as const;
 export type ServerRole = (typeof serverRoles)[number];
 
 export const nodeEnvs = ["production", "development", "test"] as const;
@@ -22,7 +22,7 @@ export type LogLevel = (typeof logLevels)[number];
 /** Configuration for one server process, parsed from environment variables (spec §10). */
 export interface ServerConfig {
   readonly nodeEnv: NodeEnv;
-  /** What this process runs. In milestone 1, `all` means the API. */
+  /** What this process runs: the API, the worker, or both (`all`). */
   readonly role: ServerRole;
   readonly logLevel: LogLevel;
   readonly http: {
@@ -34,7 +34,16 @@ export interface ServerConfig {
   readonly database: {
     /** Contains a password, so it's wrapped: logging the config prints `[redacted]`. */
     readonly url: Redacted<string>;
+    /**
+     * A direct, non-pooled connection (`SENDHOOK_DATABASE_DIRECT_URL`) for LISTEN, which
+     * transaction-mode poolers break. Without it the worker only polls (spec §8).
+     */
+    readonly directUrl: Redacted<string> | undefined;
     readonly migrateOnBoot: boolean;
+  };
+  readonly worker: {
+    /** Deliveries in flight at once (`SENDHOOK_WORKER_CONCURRENCY`). */
+    readonly concurrency: number;
   };
   /** Encrypts and decrypts endpoint secrets. Holds no readable key material. */
   readonly secretBox: SecretBox;
@@ -72,6 +81,7 @@ export const databaseUrlVariable = z
 /** Every variable the server reads. Each message describes the rule, never the value. */
 const envSchema = z.object({
   DATABASE_URL: databaseUrlVariable,
+  SENDHOOK_DATABASE_DIRECT_URL: databaseUrlVariable.optional(),
   SENDHOOK_ENCRYPTION_KEYS: z.string({ error: "is required" }),
   SENDHOOK_ROLE: oneOf(serverRoles).default("all"),
   SENDHOOK_MIGRATE_ON_BOOT: flag.default(true),
@@ -83,6 +93,7 @@ const envSchema = z.object({
   SENDHOOK_MAX_PAYLOAD_BYTES: wholeNumber(1024, 16 * 1024 * 1024).default(
     256 * 1024,
   ),
+  SENDHOOK_WORKER_CONCURRENCY: wholeNumber(1, 1000).default(20),
   SENDHOOK_ALLOW_PRIVATE_URLS: flag.default(false),
   NODE_ENV: oneOf(nodeEnvs).default("production"),
   LOG_LEVEL: oneOf(logLevels).default("info"),
@@ -169,8 +180,13 @@ export function loadServerConfig(
     },
     database: {
       url: new Redacted(data.DATABASE_URL),
+      directUrl:
+        data.SENDHOOK_DATABASE_DIRECT_URL === undefined
+          ? undefined
+          : new Redacted(data.SENDHOOK_DATABASE_DIRECT_URL),
       migrateOnBoot: data.SENDHOOK_MIGRATE_ON_BOOT,
     },
+    worker: { concurrency: data.SENDHOOK_WORKER_CONCURRENCY },
     secretBox: keyRing.box,
     allowPrivateUrls: data.SENDHOOK_ALLOW_PRIVATE_URLS,
   };

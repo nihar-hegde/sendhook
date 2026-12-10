@@ -222,6 +222,8 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 {"type":"invoice.paid","timestamp":"2026-11-29T08:00:00.000Z","data":{…}}
 ```
 
+Until the published build exists (M6), the user agent is plain `Sendhook`, without a version.
+
 - Secret format: `whsec_<base64 of 24 random bytes>`; the bytes after the prefix are the HMAC key.
 - During secret rotation, send two signatures separated by a space (`v1,old v1,new`).
 - Tests check a known-answer vector, and verify our signatures with the official Standard Webhooks library.
@@ -235,13 +237,17 @@ webhook-signature: v1,<base64 HMAC-SHA256(secret, "{webhook-id}.{webhook-timesta
 ### Lifecycle
 1. **Ingest.** Validate, and enforce the payload limit (`SENDHOOK_MAX_PAYLOAD_BYTES`, default 256 KB, measured on the stored JSON text). Then, in ONE transaction: find the tenant or create it, pick its matching endpoints, and insert the message and its deliveries (`status=pending`, `next_attempt_at=now()`). The tenant and the picked endpoints are locked `FOR KEY SHARE`, so deleting one of them waits for the transaction instead of failing it. In Postgres mode, the same transaction runs `pg_notify('sendhook_deliveries', '')` when it created a delivery; the notification fires on commit. In Redis mode, `XADD` the delivery IDs after commit.
 2. **Claim.** A worker takes a batch of due delivery IDs from the queue. Each claimed row gets a fresh random `lock_token`, the fencing token.
-3. **Pre-flight.** Load the delivery and its endpoint.
-   - **Paused endpoint:** the delivery stays `pending` and is retried later.
-   - **Disabled endpoint:** see §15.
+3. **Pre-flight.** Load the delivery with its message and endpoint, in one statement and only while the row still carries this claim's `lock_token`. If it doesn't (the lease passed to another worker, or the delivery was deleted), drop it.
+   - **Paused endpoint:** the delivery stays `pending`: it is pushed back 60 s and its lease released, without counting an attempt.
+   - **Disabled endpoint:** see §15. Until that is decided (M3), it is treated like a paused one.
    - **Circuit open** (`circuit_open_until > now()`): reschedule to `circuit_open_until` without counting an attempt.
    - **Endpoint already at its in-flight limit on this worker** (`SENDHOOK_ENDPOINT_CONCURRENCY`): reschedule 1 s later without counting an attempt. This stops one slow endpoint from taking every worker slot.
 4. **Send.** Sign and POST through the undici Agent, with the SSRF-validating lookup (below), a 3 s connect timeout and a 10 s total timeout (`AbortSignal.timeout`). Don't follow redirects (a 3xx counts as a failure). Read at most 4 KB of the response body, then destroy the socket. The connect timeout covers the address lookup, TCP and TLS; undici acts on the total timeout's signal only once a connection is up, so the connect timeout must stay the shorter. The stored body is decoded as UTF-8 (invalid bytes become U+FFFD), stripped of NUL characters (Postgres `text` can't hold them) and cut to 4096 UTF-8 bytes at a character boundary (`toStoredResponseBody` in core).
-5. **Record.** Insert an `attempts` row. Update the delivery (attempt_count, status, next_attempt_at, last_attempt_at) `WHERE id = $1 AND lock_token = $2`. If no row matches, the lease was lost to another worker: keep the attempt row, skip the update and log at `warn`. In Redis mode, ack the queue entry.
+5. **Record.** In one short transaction: lock the delivery row, give the attempt the number after `attempt_count`, and insert it.
+   - **The row still carries this claim's `lock_token`:** set `attempt_count`, `status`, `last_attempt_at` (and, for a retry, `next_attempt_at`), and release the lease (`locked_until`, `locked_by`, `lock_token`), so a delivery that is due again can be claimed at once. This holds even if the lease ran out meanwhile: nobody took the delivery over, so the result is still ours to write.
+   - **The token changed:** the lease was lost to another worker. Keep the attempt, because the request may really have reached the receiver, and count it, so the other worker's attempt gets the next number. Change nothing else, and log at `warn`.
+   - **The delivery is gone** (its tenant or endpoint was deleted during the send): store nothing.
+   - In Redis mode, ack the queue entry.
 6. **Classify.**
 
 | Result | Action |
@@ -370,7 +376,7 @@ Rules that apply to every variable:
 | --- | --- | --- | --- |
 | `DATABASE_URL` | required | M1 | Postgres connection, `postgres://` or `postgresql://` (may be pooled) |
 | `SENDHOOK_ENCRYPTION_KEYS` | required | M1 | Comma-separated `<keyId>:<base64 of 32 bytes>`. Key IDs match `[a-z0-9-]{1,32}`; the first key encrypts, all keys decrypt. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. |
-| `SENDHOOK_ROLE` | `all` | M1 | Server image only. M1 accepts `api` and `all` (which means the API). `worker` and `scheduler` arrive with those roles. |
+| `SENDHOOK_ROLE` | `all` | M1 | Server image only. `api`, `worker`, or `all` (the API and the worker in one process). `scheduler` arrives with the scheduler (M3). |
 | `SENDHOOK_MIGRATE_ON_BOOT` | `true` | M1 | Run migrations (under the advisory lock) before the server starts |
 | `HOST` | `127.0.0.1` | M1 | Address to listen on. The Docker image sets `0.0.0.0`. |
 | `PORT` | `8080` | M1 | HTTP port (api role), 1 to 65535 |

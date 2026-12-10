@@ -27,6 +27,7 @@
     "@types/node": "catalog:",
     "drizzle-orm": "catalog:",
     "openapi-types": "catalog:",
+    "standardwebhooks": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

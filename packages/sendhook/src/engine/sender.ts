@@ -4,6 +4,7 @@ import {
   SendhookError,
   toStoredResponseBody,
   type AttemptErrorCode,
+  type AttemptOutcome,
 } from "@sendhook/core";
 import { Agent, request } from "undici";
 import {
@@ -36,23 +37,9 @@ interface SendRequest {
   readonly body: string;
 }
 
-/** Assignable to core's `AttemptResult`, which the worker passes to `nextDeliveryStatus`. */
-type SendResult =
-  | {
-      readonly kind: "response";
-      readonly status: number;
-      readonly headers: Readonly<Record<string, string>>;
-      readonly body: string;
-    }
-  | {
-      readonly kind: "error";
-      readonly code: AttemptErrorCode;
-      readonly message: string;
-    };
-
 export interface Sender {
   /** Never throws for an expected outcome: failures come back as `kind: "error"`. */
-  send(request: SendRequest): Promise<SendResult>;
+  send(request: SendRequest): Promise<AttemptOutcome>;
   close(): Promise<void>;
 }
 
@@ -129,7 +116,7 @@ function classify(error: unknown): AttemptErrorCode {
   return "connection_error";
 }
 
-function failure(code: AttemptErrorCode, cause?: unknown): SendResult {
+function failure(code: AttemptErrorCode, cause?: unknown): AttemptOutcome {
   // The blocked message names nothing, not even a system code.
   const systemCode =
     code === "ssrf_blocked"

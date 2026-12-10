@@ -15,6 +15,7 @@ import {
   type Caller,
   type Services,
 } from "sendhook";
+import { startWorker, type Worker } from "sendhook/internals";
 import { expect } from "vitest";
 import type { z } from "zod";
 import { buildApp, type App } from "../http/build-app.ts";
@@ -32,6 +33,11 @@ export interface TestApp {
   readonly secretBox: SecretBox;
   /** Every audit event the services emitted, in order. */
   readonly audit: AuditEvent[];
+  /**
+   * Starts a delivery worker like main.ts does, listening on the test database. Call it
+   * after arranging, so the worker finds the work already there. `close()` stops it.
+   */
+  startWorker(): Promise<void>;
   /** Closes the database pool early, to test what happens when the database is gone. */
   endPool(): Promise<void>;
   close(): Promise<void>;
@@ -41,6 +47,8 @@ export interface TestAppOptions {
   /** Receives log lines (at `debug`). Without one, logging is off. */
   readonly logDestination?: DestinationStream;
   readonly maxPayloadBytes?: number;
+  /** Lets endpoints and deliveries target loopback, where the mock receiver listens. */
+  readonly allowPrivateUrls?: boolean;
 }
 
 export async function buildTestApp(
@@ -65,24 +73,27 @@ export async function buildTestApp(
   const secretBox = SecretBox.create([{ id: "test", key: randomBytes(32) }]);
   const audit: AuditEvent[] = [];
   const maxPayloadBytes = options.maxPayloadBytes ?? 1024 * 1024;
+  const allowPrivateUrls = options.allowPrivateUrls ?? false;
   const services = createServices({
     db,
     secretBox,
-    allowPrivateUrls: false,
+    allowPrivateUrls,
     maxPayloadBytes,
     audit: (event) => audit.push(event),
   });
+  const logger = createLogger(
+    options.logDestination === undefined
+      ? { level: "silent" }
+      : { level: "debug", destination: options.logDestination },
+  );
   const app = await buildApp({
-    logger: createLogger(
-      options.logDestination === undefined
-        ? { level: "silent" }
-        : { level: "debug", destination: options.logDestination },
-    ),
+    logger,
     services,
     maxPayloadBytes,
     checkReadiness: () => pingDatabase(pool),
   });
   await app.ready();
+  let worker: Worker | undefined;
   return {
     app,
     services,
@@ -90,8 +101,19 @@ export async function buildTestApp(
     secretBox,
     audit,
     endPool,
+    startWorker: async () => {
+      worker = await startWorker({
+        db,
+        secretBox,
+        allowPrivateUrls,
+        concurrency: 5,
+        directDatabaseUrl: new Redacted(database.url),
+        logger,
+      });
+    },
     close: async () => {
       await app.close();
+      await worker?.stop();
       await endPool();
       await database.drop();
     },

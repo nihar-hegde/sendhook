@@ -4,7 +4,7 @@
 export { assertNever } from "./assert-never.ts";
 
 export { nextDeliveryStatus } from "./delivery-outcome.ts";
-export type { AttemptResult } from "./delivery-outcome.ts";
+export type { AttemptOutcome, AttemptResult } from "./delivery-outcome.ts";
 
 export {
   attemptErrorCodes,
