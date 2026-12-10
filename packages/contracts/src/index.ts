@@ -53,6 +53,8 @@ export {
 } from "./events.ts";
 export type { Event, EventParams, SendEventBody, SentEvent } from "./events.ts";
 
+export { parseInput, toValidationIssue } from "./parse-input.ts";
+
 export { healthSchema } from "./health.ts";
 export type { Health } from "./health.ts";
 

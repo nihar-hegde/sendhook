@@ -6,7 +6,7 @@ import {
 } from "@sendhook/contracts";
 import { serializeRequestPayload } from "@sendhook/core";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
-import type { Services } from "sendhook";
+import type { Services } from "sendhook/internals";
 import { keepRawJsonBody, requireRawBody } from "../../raw-json-body.ts";
 import { requireCaller } from "../../request-context.ts";
 import { bodyErrors, notFoundError, v1Errors } from "../responses.ts";

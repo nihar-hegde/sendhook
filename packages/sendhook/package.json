@@ -2,7 +2,7 @@
   "name": "sendhook",
   "version": "0.0.0",
   "private": true,
-  "description": "TypeScript-native outbound webhook delivery. In milestone 1 this holds the management services that the server and CLI share; the public library API arrives in milestone 2.",
+  "description": "TypeScript-native outbound webhook delivery: send, sign, deliver, retry and replay webhooks from your Node app, on your own Postgres.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -14,15 +14,23 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "undici": "catalog:"
+    "undici": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
+    "@sendhook/config": "workspace:*",
     "@sendhook/contracts": "workspace:*",
     "@sendhook/core": "workspace:*",
     "@sendhook/db": "workspace:*",
     "@sendhook/queue": "workspace:*",
     "@sendhook/testing": "workspace:*",
     "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-orm": "catalog:",
+    "kysely": "catalog:",
+    "pg": "catalog:",
+    "postgres": "catalog:",
+    "standardwebhooks": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

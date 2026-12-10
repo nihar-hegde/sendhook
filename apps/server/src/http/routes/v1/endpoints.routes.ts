@@ -10,7 +10,7 @@ import {
   updateEndpointBodySchema,
 } from "@sendhook/contracts";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
-import type { Services } from "sendhook";
+import type { Services } from "sendhook/internals";
 import { requireCaller } from "../../request-context.ts";
 import {
   bodyErrors,

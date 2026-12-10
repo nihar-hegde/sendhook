@@ -4,7 +4,7 @@ import {
   serializerCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
-import type { Services } from "sendhook";
+import type { Services } from "sendhook/internals";
 import { installErrorHandling } from "./error-handler.ts";
 import { registerOpenApi } from "./openapi.ts";
 import { installRequestHooks } from "./request-hooks.ts";

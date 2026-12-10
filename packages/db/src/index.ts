@@ -11,7 +11,7 @@ export type { ClientOptions, Database, PoolOptions } from "./client.ts";
 export type { NewEvent } from "./ingest.ts";
 export { inTransaction } from "./transaction.ts";
 
-export { summarizeDatabaseError } from "./loggable-error.ts";
+export { summarizeDatabaseError, toLoggableError } from "./loggable-error.ts";
 export type { DatabaseErrorSummary } from "./loggable-error.ts";
 
 export { forProject, forTenant } from "./scope.ts";

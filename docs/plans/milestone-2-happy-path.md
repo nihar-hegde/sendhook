@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 8 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 9 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -220,7 +220,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 6 | ✅ **Done 2026-12-09** (notes in §9). **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY; test 8. The two config variables moved to step 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
 | 7 | ✅ **Done 2026-12-09** (notes in §9). **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
 | 8 | ✅ **Done 2026-12-09** (notes in §9). **Worker.** The loop, the engine operations in `packages/db`, the `worker` role, the two config variables (from step 6); tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
-| 9 | **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
+| 9 | ✅ **Done 2026-12-10** (notes in §9). **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
 | 10 | **CLI and docs.** `sendhook worker`; test 16; spec, `CLAUDE.md` (D5, D6, the layout, the commands) and `docs/state.md` | Sonnet for the CLI; Haiku for the doc sync; Opus reviews | `pnpm check` and `pnpm test` | `feat(cli): worker command` and `docs: record milestone 2` |
 | 11 | **Final check.** A fresh clone, the full suite, the demo from "Done when", a last round of injected bugs | Opus | everything in "Done when" | none |
 
@@ -780,3 +780,74 @@ Opus wrote the three engine operations (load, push back, record), moved the atte
 **Docs:** spec §7 (the user agent), §8 (pre-flight and record, D7 and D8) and §10 (the roles); `CLAUDE.md` (`sendhook/internals` is the one entry point that isn't public).
 
 **Checks:** `pnpm check` passes (241 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (140). The delivery and engine tests passed three runs in a row.
+
+### Step 9 notes (2026-12-10)
+
+Opus wrote the public types and their check, the options parser, the error formatting for any logger, the stderr fallback and the brief. A Haiku subagent moved the service layer to `sendhook/internals`. A Sonnet subagent wrote the `Sendhook` class, the three helpers, `parseInput` and the tests. Opus read every line, made two small changes (the helpers' parameter types stay unexported; the package description), added five tests during the bug round, ran the checks and updated the docs.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `packages/sendhook/src/index.ts` (`sendhook`) | The public API only (D10): `Sendhook`, `fromDrizzle`, `fromKysely`, `fromPostgresJs`, `SendhookError`, `isSendhookError` and the public types. The service layer moved to `sendhook/internals`, and the server and CLI import it from there (13 files, one line each). |
+| `packages/sendhook/src/library/types.ts` | The public types, written by hand (ADR 0018). `contract-types.test.ts` checks each against its REST contract type in both directions, and also compares the input types' keys. |
+| `packages/sendhook/src/library/sendhook.ts` | The class. It parses every argument with the REST schemas (`parseInput`, new in contracts), creates the project on first use, and logs audit lines at `info` with the actor `library`. |
+| `packages/sendhook/src/library/transaction-helpers.ts` | The three helpers, by shape, importing none of those libraries (ADR 0017). |
+| `packages/sendhook/src/library/stderr-logger.ts` | The logger used without a `logger` option: warnings and errors as JSON lines on stderr. |
+| `packages/config/src/library-config.ts` | `loadLibraryConfig` and `loadLibraryWorkerConfig`: the env vars' rules for typed options. `encryption-keys.ts` now shares its key checks between the env var and the option. |
+| `packages/db/src/loggable-error.ts` | `toLoggableError`, the server's error allow-list, moved here. The worker formats every error with it before logging. |
+| Tests | `library-config.test.ts` (unit); `library.int.test.ts` (18) and `transaction-helpers.int.test.ts` (test 15, 11); one test in `apps/server/src/logger.int.test.ts`. |
+| Dependencies | `kysely` ^0.29.9 and `postgres` ^4.2.0 (resolved 4.3.0) in the catalog, test-only (ADR 0017). `zod` becomes a dependency of `sendhook`; the test libraries are its dev dependencies. |
+
+**Choices made here**
+
+- **`startWorker()` is async** (`await sendhook.startWorker()`): starting a worker connects to the database. Spec §5 now says so.
+- **Not in the types until they're built:** the `queue` option (after 0.1.0), `idempotencyKey` (M3), `{ scheduler: false }` (M3) and `portal` (M5). The options are strict, so passing one today is `config_invalid` or `validation_failed`, not silently ignored.
+- **`endpoints.create` returns one object** with the endpoint's fields and its `secret`, like the REST API. Spec §5's example showed `{ endpoint, secret }`; it now matches.
+- **Any logger is safe.** The worker formats each error before logging it, so a logger without Sendhook's serializers never sees query values. The formatter returns an object it already made as it is, so the server's pino serializer doesn't format it twice.
+- **`allowPrivateUrls` needs `NODE_ENV` development or test.** The library doesn't own `NODE_ENV`, so an unknown value (`staging`) isn't an error; it just isn't a development one. Unset refuses, like the server's default of production.
+- **The logger is checked, not parsed.** Parsing would copy a pino logger and cut it off from its state, so `loadLibraryConfig` only checks it has the five methods, and the class keeps the reference.
+- **Every argument is parsed with the REST schemas,** so a call that bypasses TypeScript gets the same `validation_failed` as a bad request. IDs are parsed through the params schemas, so the error's path names the argument.
+- **A failed project setup isn't remembered.** A call made before `migrate()` fails, and the next one tries again.
+- **`close()` stops the instance's workers, then ends the pool,** and returns the same promise if called again.
+- **A worker delivers for every project in its database,** because claiming is project-blind (D5). Spec §5 says so: two applications sharing a database must share encryption keys.
+- **`fromPostgresJs` accepts string parameters only.** postgres.js types `unsafe`'s parameters as a closed union, and the ingest statements bind only strings (ADR 0017). Any other value is `internal_error`, never a silent conversion.
+
+**How each helper drives the caller's transaction**
+
+- `fromDrizzle(tx)` calls `tx.execute()` with an object whose `getSQL().toQuery()` returns the text and the values. That is what Drizzle's `execute` reads, on node-postgres (`{ rows }`) and postgres.js (an array). It depends on Drizzle's internal query object, so test 15 is what tells us when a Drizzle release changes it.
+- `fromKysely(trx)` calls `trx.executeQuery()` with an object shaped like Kysely's `CompiledQuery.raw`.
+- `fromPostgresJs(sql)` calls `sql.unsafe(text, values)`: the values are bound, not interpolated.
+- The plan's fallback (taking the caller's own `sql`) wasn't needed.
+
+**Bug round** (each bug put in, the library and config tests run, the file restored and compared with its copy): 19 bugs, all caught, seven only after a test was added.
+
+| Injected bug | Caught by |
+| --- | --- |
+| `send` ignores `tx` | Test 15 (rollback), the broken-executor tests |
+| Every instance uses the project `default` | The project isolation test |
+| An endpoint ID not parsed; a `tx` without `query` accepted | The argument table |
+| `allowPrivateUrls` allowed in production; the options not strict | The config tests |
+| The payload limit measured in characters (step 5's carry-over) | The byte-limit test |
+| The worker logs a raw claim error | The claim-failure log test |
+| postgres.js or Kysely sent without values; Drizzle's rows dropped | Test 15 |
+| The payload replaced | The end-to-end test |
+| `close()` leaves workers running | **Nothing at first.** Caught once "stops the workers it started when it closes" was added. |
+| Only the first encryption key kept | **Nothing at first.** Caught once "reads secrets written under an older key once a new key is put first" was added. |
+| `revealSecret` returns the endpoint; `tenants.update` drops the changes; `eventTypes.update` updates another type; audit lines say `cli` | **Nothing at first.** Caught once "manages tenants, endpoints and event types, and audits each change as the library" was added. |
+| A failed project setup remembered | **Nothing at first.** Caught once "works once migrate() has run, even after a call that failed before it" was added; it also runs `migrate()` on an empty database. |
+
+**Worth knowing**
+
+- The config error reports every schema problem at once, but the key ring and the `NODE_ENV` rule are checked only once the schema passes, unlike the env var, where they are checked together.
+- A call on a closed instance fails with node-postgres's own error, not a `SendhookError`.
+
+**Carry into later steps**
+
+- **Step 10 (CLI worker):** `sendhook worker` builds the same worker the library does; reuse `loadServerConfig`'s rules, not the library's.
+- **M3:** `idempotencyKey`, `{ scheduler: false }` and the retry budget join the public types.
+- **M6:** the published build of `sendhook` (tsdown), with `sendhook/internals` left out, and `zod`, `undici`, `pg` and `drizzle-orm` as its runtime dependencies.
+
+**Docs:** spec §5 (the library: options, async `startWorker`, what arrives later) and §12 (the engine formats errors).
+
+**Checks:** `pnpm check` passes (265 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (170). The library tests passed three runs in a row.

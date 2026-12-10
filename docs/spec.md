@@ -120,7 +120,7 @@ import { Sendhook, fromDrizzle } from "sendhook";
 const sendhook = new Sendhook({
   databaseUrl: process.env.DATABASE_URL,
   encryptionKeys: [{ id: "2026-11", key: process.env.WEBHOOK_KEY_2026_11 }], // 32 bytes, base64; first encrypts, all decrypt
-  queue: "postgres",                    // or { redis: process.env.REDIS_URL } (after 0.1.0)
+  project: "default",                   // optional; created on first use
 });
 
 await sendhook.migrate();
@@ -129,7 +129,6 @@ const { messageId } = await sendhook.send({
   tenantId: "cus_123",                  // the operator's own customer ID
   eventType: "invoice.paid",
   payload: { invoiceId: "inv_9" },
-  idempotencyKey: "inv_9-paid",         // optional
 });
 
 // Transactional outbox: the event commits together with the business write, or not at all.
@@ -139,12 +138,31 @@ await db.transaction(async (tx) => {
 });
 
 await sendhook.tenants.upsert({ id: "cus_123", name: "Acme" });
-const { endpoint, secret } = await sendhook.endpoints.create("cus_123", { url, eventTypes: ["invoice.paid"] });
-const { url: portalUrl } = await sendhook.portal.createSession("cus_123", { scope: "read-write" });
+const endpoint = await sendhook.endpoints.create("cus_123", { url, eventTypes: ["invoice.paid"] });
+// endpoint.secret (whsec_…) comes back this once; endpoints.revealSecret(endpoint.id) gets it again.
 
-const worker = sendhook.startWorker({ concurrency: 10 }); // in-process, or run `npx @sendhook/cli worker` separately
-await worker.stop();                                      // graceful
+const worker = await sendhook.startWorker({ concurrency: 10 }); // in-process, or run `npx @sendhook/cli worker` separately
+await worker.stop();                                            // stops claiming, waits for sends in flight
+await sendhook.close();                                         // stops its workers, then closes the pool
 ```
+
+`tenants`, `endpoints` and `eventTypes` offer the operations of the REST API's matching routes (§6), with the same rules and the same error codes. Every method throws `SendhookError`, whose `code` comes from the registry the API uses. The public types are written by hand and checked against the REST contract types at compile time (ADR 0018).
+
+**Options.** Parsed when the instance is created, with the rules of the matching env vars (§10). A misspelt option is an error, and `config_invalid` lists every problem at once without echoing a value.
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseUrl` | required | Sendhook opens its own pool on it. |
+| `encryptionKeys` | required | `[{ id, key }]`, `key` the base64 of 32 bytes. The first encrypts, every one decrypts. |
+| `project` | `default` | The project's slug. It is created on first use. |
+| `directDatabaseUrl` | none | A connection that bypasses a transaction-mode pooler, for LISTEN. Without it workers poll (§8). |
+| `maxPayloadBytes` | 256 KiB | Measured in bytes of JSON text. |
+| `allowPrivateUrls` | `false` | Turns the SSRF guard's private-address check off. Accepted only when `NODE_ENV` is `development` or `test`. |
+| `logger` | warnings and errors to stderr, as JSON lines | Any object with `child`, `debug`, `info`, `warn` and `error(fields, message)`; a pino logger fits. Sendhook formats every error before logging it (the allow-list in §12), so a logger without Sendhook's serializers still never sees query parameters or payloads. Audit lines go to `info`. |
+
+A worker delivers for every project in its database, because claiming is project-blind (§8). Two applications that share a database with different projects must share encryption keys too.
+
+Arriving later: the `queue` option (`{ redis: url }`, after 0.1.0), `idempotencyKey` on `send` (M3), `{ scheduler: false }` on `startWorker` (with the scheduler jobs, M3) and `portal` (M5).
 
 **`{ tx }`** takes any `SqlExecutor`:
 
@@ -156,7 +174,7 @@ interface SqlExecutor {
 
 A node-postgres `PoolClient` inside `BEGIN … COMMIT` already satisfies it. Helpers adapt the rest: `fromDrizzle(tx)`, `fromKysely(trx)` and `fromPostgresJs(sql)` from milestone 2, and `fromPrisma(tx)` before 0.1.0 (ADR 0017). The ingest statements bind only strings, so they don't depend on how a driver encodes other types. Inside `{ tx }`, the library compiles its statements with Drizzle (`toSQL()`) and runs the text and params through the executor, so it never depends on the caller's ORM version. Each helper has an integration test for both commit and rollback. This option is the library mode's main advantage over a separate service.
 
-**Worker and scheduler.** `startWorker()` also runs the scheduler jobs (retention; in Redis mode also the retry mover and outbox sweeper) whenever it holds the scheduler leader lock (`pg_try_advisory_lock`). Pass `{ scheduler: false }` to opt out. This way library mode needs no extra process, and two schedulers never run the same job at once.
+**Worker and scheduler (M3).** `startWorker()` also runs the scheduler jobs (retention; in Redis mode also the retry mover and outbox sweeper) whenever it holds the scheduler leader lock (`pg_try_advisory_lock`). Pass `{ scheduler: false }` to opt out. This way library mode needs no extra process, and two schedulers never run the same job at once.
 
 ---
 
@@ -446,7 +464,7 @@ The principles are in `CLAUDE.md` → Testing: integration tests first, behaviou
 
 ## 12. Observability
 
-pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines, and the `requestId` on every line written while serving a request. Errors are logged through an allow-list serializer: database errors keep only the SQL text (placeholders, no values) and Postgres's code, constraint, table and column, because Drizzle's message and Postgres's message and detail can quote the values a query used. Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId` and, for a tenant, its `externalId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
+pino JSON logs, with `messageId`, `deliveryId`, `endpointId` and `tenantId` on delivery lines, and the `requestId` on every line written while serving a request. Errors are logged through an allow-list serializer: database errors keep only the SQL text (placeholders, no values) and Postgres's code, constraint, table and column, because Drizzle's message and Postgres's message and detail can quote the values a query used. The engine formats errors with it before logging, so the library's own logger option gets the same treatment (§5). Audit lines (`audit: true`) cover security-relevant operator and admin actions (see `CLAUDE.md`). The service layer emits them as events (`action`, `actor`, `projectId`, `targetId` and, for a tenant, its `externalId`: IDs only, never values), so a change is audited the same way whether it came from the API, the CLI or the library. Never log secrets, API keys, tokens or full payloads.
 
 Prometheus metrics (prefix `sendhook_`): `events_ingested_total`, `delivery_attempts_total{result}`, `delivery_latency_seconds` (histogram, ingest → 2xx), `attempt_duration_seconds`, `queue_ready_depth`, `queue_scheduled_depth`, `circuit_open`, `dead_deliveries_total`. The Grafana dashboard JSON is committed in `deploy/`.
 
