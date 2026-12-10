@@ -9,8 +9,10 @@ import {
   createPool,
   migrate,
   pingDatabase,
+  type Database,
 } from "@sendhook/db";
 import { createServices } from "sendhook";
+import { startWorker } from "sendhook/internals";
 import { buildApp } from "./http/build-app.ts";
 import { installCrashHandlers, installGracefulShutdown } from "./lifecycle.ts";
 import { createLogger, type Logger } from "./logger.ts";
@@ -47,29 +49,30 @@ async function start(config: ServerConfig, log: Logger): Promise<void> {
     log.info({ applied, unknown }, "Database migrations are up to date.");
   }
 
-  const services = createServices({
-    db: createDatabase(pool),
-    secretBox: config.secretBox,
-    allowPrivateUrls: config.allowPrivateUrls,
-    maxPayloadBytes: config.http.maxPayloadBytes,
-    audit: (event) => {
-      log.info({ audit: true, ...event }, "Audit event.");
-    },
-  });
-
+  const db = createDatabase(pool);
   switch (config.role) {
-    case "api":
-    case "all": {
-      // In milestone 1, `all` is just the API. The worker and scheduler join it later.
-      const app = await buildApp({
-        logger: log,
-        services,
-        maxPayloadBytes: config.http.maxPayloadBytes,
-        checkReadiness: () => pingDatabase(pool),
-      });
-      await app.listen({ host: config.http.host, port: config.http.port });
+    case "api": {
+      const app = await startApi(config, log, db, () => pingDatabase(pool));
       installGracefulShutdown(log, async () => {
         await app.close();
+        await pool.end();
+      });
+      return;
+    }
+    case "worker": {
+      const worker = await startDeliveryWorker(config, log, db);
+      installGracefulShutdown(log, async () => {
+        await worker.stop();
+        await pool.end();
+      });
+      return;
+    }
+    case "all": {
+      const app = await startApi(config, log, db, () => pingDatabase(pool));
+      const worker = await startDeliveryWorker(config, log, db);
+      installGracefulShutdown(log, async () => {
+        await app.close();
+        await worker.stop();
         await pool.end();
       });
       return;
@@ -77,4 +80,40 @@ async function start(config: ServerConfig, log: Logger): Promise<void> {
     default:
       assertNever(config.role);
   }
+}
+
+async function startApi(
+  config: ServerConfig,
+  log: Logger,
+  db: Database,
+  checkReadiness: () => Promise<void>,
+) {
+  const services = createServices({
+    db,
+    secretBox: config.secretBox,
+    allowPrivateUrls: config.allowPrivateUrls,
+    maxPayloadBytes: config.http.maxPayloadBytes,
+    audit: (event) => {
+      log.info({ audit: true, ...event }, "Audit event.");
+    },
+  });
+  const app = await buildApp({
+    logger: log,
+    services,
+    maxPayloadBytes: config.http.maxPayloadBytes,
+    checkReadiness,
+  });
+  await app.listen({ host: config.http.host, port: config.http.port });
+  return app;
+}
+
+function startDeliveryWorker(config: ServerConfig, log: Logger, db: Database) {
+  return startWorker({
+    db,
+    secretBox: config.secretBox,
+    allowPrivateUrls: config.allowPrivateUrls,
+    concurrency: config.worker.concurrency,
+    directDatabaseUrl: config.database.directUrl,
+    logger: log,
+  });
 }

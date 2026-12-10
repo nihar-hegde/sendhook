@@ -120,7 +120,7 @@ packages/testing     test kit: one Postgres container per run, one database per 
 
 **Style**
 - Files are `kebab-case.ts`, one concept per module. Tests sit next to the code: `*.test.ts` (unit), `*.int.test.ts` (integration).
-- A package's `exports` map is its public API. Anything exported from an entry point is a contract; keep internals unexported.
+- A package's `exports` map is its public API. Anything exported from an entry point is a contract; keep internals unexported. The one exception is `sendhook/internals` (the M2 plan's D10): this repo's apps import the engine from it, it is no contract, and the published build leaves it out.
 - A published package writes its public types by hand as `interface`s. Its entry point never re-exports a type from `@sendhook/contracts` or `@sendhook/db`, and a compile-time check keeps the two in step (ADR 0018).
 - Comments explain *why* and invariants, not *what*. Link the spec section or ADR on non-obvious code.
 - No dead code, no commented-out code, no TODO without an issue link.

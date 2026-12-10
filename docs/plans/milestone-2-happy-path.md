@@ -1,6 +1,6 @@
 # Milestone 2 plan: Happy path
 
-- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 7 are done. Each step's notes are in §9.
+- Status: **approved** by the author on 2026-12-06, including the §2 decisions D1 to D10. Steps 0 to 8 are done. Each step's notes are in §9.
 - Date: 2026-12-06
 - Spec: §14 row 2, §5, §7 and §8. Rules: `CLAUDE.md`. Decisions: ADRs 0013 to 0018.
 
@@ -219,7 +219,7 @@ Failure tests assert the attempt row, which stays true in M3, and not only the d
 | 5 | ✅ **Done 2026-12-09** (notes in §9). **API.** The three routes, the raw-body handling, the OpenAPI snapshot; tests 5 to 7, 14 and 17 | Sonnet | `pnpm test` | `feat(server): events and delivery routes` |
 | 6 | ✅ **Done 2026-12-09** (notes in §9). **Queue.** `packages/queue`, `PostgresQueue`, LISTEN/NOTIFY; test 8. The two config variables moved to step 8 | Sonnet; Opus writes the claim statement | `pnpm test:integration` | `feat(queue): Postgres queue with leases` |
 | 7 | ✅ **Done 2026-12-09** (notes in §9). **Sender.** The undici agent and the SSRF lookup; tests 12 and 13 | Opus writes the lookup; Sonnet the rest | `pnpm test:integration` | `feat(sendhook): SSRF-safe sender` |
-| 8 | **Worker.** The loop, the engine operations in `packages/db`, the `worker` role, the two config variables (from step 6); tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
+| 8 | ✅ **Done 2026-12-09** (notes in §9). **Worker.** The loop, the engine operations in `packages/db`, the `worker` role, the two config variables (from step 6); tests 9 to 11 | Sonnet; Opus reviews the record step | `pnpm test` | `feat(sendhook): delivery worker` |
 | 9 | **Library.** The `Sendhook` class, the public types and their check, the three helpers, `kysely` and `postgres` as dev dependencies; test 15 | Sonnet | `pnpm test` | `feat(sendhook): library entry point and transaction helpers` |
 | 10 | **CLI and docs.** `sendhook worker`; test 16; spec, `CLAUDE.md` (D5, D6, the layout, the commands) and `docs/state.md` | Sonnet for the CLI; Haiku for the doc sync; Opus reviews | `pnpm check` and `pnpm test` | `feat(cli): worker command` and `docs: record milestone 2` |
 | 11 | **Final check.** A fresh clone, the full suite, the demo from "Done when", a last round of injected bugs | Opus | everything in "Done when" | none |
@@ -716,3 +716,67 @@ Opus wrote the IPv6 allow list, the guarded lookup and the brief. A Sonnet subag
 **Docs:** spec §8 (the send step's timeouts and stored body; the SSRF guard's lookup rules, error messages and the IPv6 allow list); ADR 0019.
 
 **Checks:** `pnpm check` passes (237 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (130). The sender tests passed three runs in a row.
+
+### Step 8 notes (2026-12-09)
+
+Opus wrote the three engine operations (load, push back, record), moved the attempt outcome's type into core, and wrote the brief. A Sonnet subagent wrote the worker, the config, the server roles, the test harness's worker and the tests. Opus read every line, made one change to the worker (a claim outage is logged once), added three tests during the bug round, ran the checks and updated the docs.
+
+**What was added**
+
+| Where | What |
+| --- | --- |
+| `packages/db/src/engine.ts` | `loadDelivery` (fenced by the lock token), `postponeDelivery` (D8) and `recordAttempt` (D7), next to the claim. |
+| `packages/core/src/delivery-outcome.ts` | `AttemptOutcome`: what one try produced, in full. The sender returns it and the record step stores it, so the shape is written once. |
+| `packages/sendhook/src/engine/worker.ts` | `startWorker`: the claim loop, one delivery at a time per slot, and `stop()`. It takes an `EngineLogger`, which a pino logger satisfies, so the library needs no logging dependency. |
+| `packages/sendhook/src/internals.ts` (`sendhook/internals`) | The second entry point (D10), for this repo's apps. |
+| `packages/config` | `SENDHOOK_DATABASE_DIRECT_URL`, `SENDHOOK_WORKER_CONCURRENCY` (1 to 1000, default 20) and the `worker` role. |
+| `apps/server/src/main.ts` | `api`, `worker` and `all` (the API and the worker). Shutdown closes the API, then stops the worker, then ends the pool. |
+| Tests | `apps/server/src/test/delivery.int.test.ts`: tests 9 to 11, a 500 that ends `dead`, and the paused endpoint (D8). `packages/db/src/engine.int.test.ts`: five tests of the load and record rules. |
+| Dependencies | `standardwebhooks` ^1.4.2 (the official library, approved for tests; no dependencies, no install scripts) as a dev dependency of `apps/server`. |
+
+**Choices made here**
+
+- **The spec now follows D7.** It said a worker that lost its lease skips the delivery update. It now counts its attempt as well: otherwise the next worker's attempt takes the same number and its insert fails, losing a record of a request that reached the receiver.
+- **The record step releases the lease** (carried over from step 6), so a delivery that is due again can be claimed at once.
+- **The record step decides the status itself,** from the outcome and the attempt number it just took under the row lock, with a budget of one attempt (D2). M3 raises the budget and adds the backoff.
+- **The load is fenced too.** A worker whose lease passed to another drops the delivery before sending, instead of sending it a second time.
+- **Response headers are stored in full.** undici caps them at 16 KB.
+- **`startWorker` builds its own queue and sender,** so `main.ts`, the test harness and step 9's library start a worker the same way.
+- **The paused-endpoint test sends the event first, then pauses the endpoint, then starts the worker.** Ingest skips a paused endpoint, so that order is the only way to reach D8's path.
+- **A claim that fails is logged once,** and again when claiming works; during an outage it would otherwise warn a few times a second.
+- **`user-agent` is plain `Sendhook`.** Spec §7 wants the version, which arrives with the build (M6); §7 now says so.
+
+**Bug round** (each bug put in, the delivery and engine tests run, the file restored and compared with its copy): 17 bugs, 15 caught.
+
+| Injected bug | Caught by |
+| --- | --- |
+| The load not fenced by the lock token | **Nothing at first.** Caught once "loads nothing for a claim whose lease another worker took over" was added. |
+| The endpoint joined by project instead of by ID (cross-tenant) | Test 10 |
+| No delay on a push-back, in the SQL or in the worker | The paused-endpoint test |
+| A lost lease not fenced; its attempt not counted | The lost-lease test |
+| The lease not released after recording | Two engine tests |
+| A budget of two attempts | The 500 test |
+| The attempt number taken without the row lock | **Nothing at first.** Caught once "numbers attempts one after the other when two workers record at once" was added. |
+| The endpoint's status not checked | The paused-endpoint test |
+| A different body signed than sent; `webhook-id` set to the delivery ID | Test 9 (and test 10) |
+| The payload re-parsed, as a `jsonb` column read would (step 1's carry-over) | Test 11 |
+| The secret decrypted with the wrong context | Four tests |
+| The secret sent as a header | **Nothing at first.** Caught once test 9 checked that nothing the receiver gets contains the secret. |
+| `stop()` doesn't wait for deliveries in flight | **Nothing.** Showing it needs a receiver that answers slowly. M3 owns the shutdown deadline and its tests. |
+| No wait when the queue is drained (a busy loop) | **Nothing.** Only CPU suffers; testing it would mean counting claims over time. |
+
+**Worth knowing**
+
+- The two-recorders test holds the delivery row from a third connection and waits until Postgres shows both recorders waiting on a lock, then lets go. That is how it makes them overlap without timing.
+- The delivery tests build a fresh app per test: a worker serves every delivery in its database, so one shared worker would race the paused-endpoint test.
+- Errors are logged under `err`, which the server's pino serializer reduces to safe fields (Drizzle errors carry query parameters).
+
+**Carry into later steps**
+
+- **Step 9 (library):** the library's logger needs the same `err` serializer as the server's, or a database error could log query parameters, payloads included.
+- **M3:** the shutdown deadline (15 s) and a test with a slow receiver; a dead-letter count once metrics exist.
+- **M6:** the `worker` role serves no HTTP, so it has no `/healthz` for a container health check. Decide with the Docker image. The `user-agent` version arrives with the build.
+
+**Docs:** spec §7 (the user agent), §8 (pre-flight and record, D7 and D8) and §10 (the roles); `CLAUDE.md` (`sendhook/internals` is the one entry point that isn't public).
+
+**Checks:** `pnpm check` passes (241 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (140). The delivery and engine tests passed three runs in a row.

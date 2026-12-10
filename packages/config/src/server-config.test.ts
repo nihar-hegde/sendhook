@@ -23,7 +23,8 @@ describe("loadServerConfig", () => {
       role: "all",
       logLevel: "info",
       http: { host: "127.0.0.1", port: 8080, maxPayloadBytes: 262_144 },
-      database: { migrateOnBoot: true },
+      database: { migrateOnBoot: true, directUrl: undefined },
+      worker: { concurrency: 20 },
       allowPrivateUrls: false,
     });
     expect(config.database.url.reveal()).toBe(minimalEnv.DATABASE_URL);
@@ -34,6 +35,22 @@ describe("loadServerConfig", () => {
     const config = loadServerConfig({ ...minimalEnv, PORT: "", HOST: "  " });
 
     expect(config.http).toMatchObject({ host: "127.0.0.1", port: 8080 });
+  });
+
+  it("reads the worker settings and the direct database URL", () => {
+    const directUrl = "postgres://sendhook:other-pw@db.direct:5432/sendhook";
+
+    const config = loadServerConfig({
+      ...minimalEnv,
+      SENDHOOK_ROLE: "worker",
+      SENDHOOK_WORKER_CONCURRENCY: "50",
+      SENDHOOK_DATABASE_DIRECT_URL: directUrl,
+    });
+
+    expect(config.role).toBe("worker");
+    expect(config.worker.concurrency).toBe(50);
+    expect(config.database.directUrl?.reveal()).toBe(directUrl);
+    expect(String(config.database.directUrl)).not.toContain("other-pw");
   });
 
   it("allows private URLs outside production", () => {
@@ -96,9 +113,24 @@ describe("loadServerConfig", () => {
       "SENDHOOK_MIGRATE_ON_BOOT",
     ],
     [
-      "a role that doesn't exist yet",
-      { SENDHOOK_ROLE: "worker" },
+      "a role that doesn't exist",
+      { SENDHOOK_ROLE: "scheduler" },
       "SENDHOOK_ROLE",
+    ],
+    [
+      "a worker concurrency of 0",
+      { SENDHOOK_WORKER_CONCURRENCY: "0" },
+      "SENDHOOK_WORKER_CONCURRENCY",
+    ],
+    [
+      "a worker concurrency above 1000",
+      { SENDHOOK_WORKER_CONCURRENCY: "1001" },
+      "SENDHOOK_WORKER_CONCURRENCY",
+    ],
+    [
+      "a non-Postgres direct database URL",
+      { SENDHOOK_DATABASE_DIRECT_URL: "mysql://db/app" },
+      "SENDHOOK_DATABASE_DIRECT_URL",
     ],
     ["an unknown NODE_ENV", { NODE_ENV: "staging" }, "NODE_ENV"],
     ["an unknown log level", { LOG_LEVEL: "verbose" }, "LOG_LEVEL"],

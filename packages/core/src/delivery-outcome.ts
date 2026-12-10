@@ -7,6 +7,25 @@ export type AttemptResult =
   | { readonly kind: "error"; readonly code: AttemptErrorCode };
 
 /**
+ * What one try produced, in full: the receiver's answer (body already cut to what is
+ * stored, see `toStoredResponseBody`), or why no answer came back. The sender returns it
+ * and the record step stores it. It is an `AttemptResult`, so it can be classified as is.
+ */
+export type AttemptOutcome =
+  | {
+      readonly kind: "response";
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: string;
+    }
+  | {
+      readonly kind: "error";
+      readonly code: AttemptErrorCode;
+      /** A fixed sentence and an error code: never a hostname, an address or raw text. */
+      readonly message: string;
+    };
+
+/**
  * The delivery's status after a try (spec §8, "Classify").
  * `attemptsLeft` is how many more tries the delivery may make after this one.
  */

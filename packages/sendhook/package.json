@@ -7,7 +7,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./internals": "./src/internals.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
@@ -19,6 +20,7 @@
     "@sendhook/contracts": "workspace:*",
     "@sendhook/core": "workspace:*",
     "@sendhook/db": "workspace:*",
+    "@sendhook/queue": "workspace:*",
     "@sendhook/testing": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
