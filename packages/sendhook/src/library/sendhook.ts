@@ -17,7 +17,11 @@ import {
   updateTenantBodySchema,
   upsertTenantBodySchema,
 } from "@sendhook/contracts";
-import { serializePayload, type SqlExecutor } from "@sendhook/core";
+import {
+  SendhookError,
+  serializePayload,
+  type SqlExecutor,
+} from "@sendhook/core";
 import {
   createDatabase,
   createPool,
@@ -29,7 +33,10 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import type { Caller } from "../caller.ts";
 import { createServices, type Services } from "../create-services.ts";
-import { startWorker as startEngineWorker } from "../engine/worker.ts";
+import {
+  startWorker as startEngineWorker,
+  type Worker as EngineWorker,
+} from "../engine/worker.ts";
 import { createStderrLogger } from "./stderr-logger.ts";
 import type {
   Endpoints,
@@ -78,7 +85,9 @@ export class Sendhook {
   readonly #pool: Pool;
   readonly #db: Database;
   readonly #services: Services;
-  readonly #workers = new Set<Worker>();
+  // The *start* of each worker, not the worker: `close()` must find one that is still
+  // starting, or it ends the pool under it.
+  readonly #workers = new Set<Promise<EngineWorker>>();
   #caller: Promise<Caller> | undefined;
   #closing: Promise<void> | undefined;
 
@@ -237,10 +246,15 @@ export class Sendhook {
     return { messageId };
   }
 
-  /** Starts delivering. Call it in the process that should send webhooks. */
+  /**
+   * Starts delivering. Call it in the process that should send webhooks. Rejects with
+   * `instance_closed` once `close()` has been called, including when it is called while
+   * this worker is still starting.
+   */
   async startWorker(options?: StartWorkerOptions): Promise<Worker> {
     const { concurrency } = loadLibraryWorkerConfig(options ?? {});
-    const started = await startEngineWorker({
+    this.#assertOpen();
+    const starting = startEngineWorker({
       db: this.#db,
       secretBox: this.#config.secretBox,
       allowPrivateUrls: this.#config.allowPrivateUrls,
@@ -248,19 +262,30 @@ export class Sendhook {
       directDatabaseUrl: this.#config.directDatabaseUrl,
       logger: this.#logger,
     });
-    const worker: Worker = {
+    // Added before the first `await`, so a `close()` right after this call sees it.
+    this.#workers.add(starting);
+    const started = await starting.catch((error: unknown) => {
+      this.#workers.delete(starting);
+      throw error;
+    });
+    // `close()` began while the worker was starting. It stops the worker itself (it
+    // waits for every start in `#workers`), so the caller gets no worker.
+    this.#assertOpen();
+    return {
       stop: async () => {
-        this.#workers.delete(worker);
         await started.stop();
+        // Removed only after the stop finishes: a `close()` that runs meanwhile must
+        // still find this worker and wait for it before ending the pool. The engine
+        // worker returns the same promise when stopped twice, so that is safe.
+        this.#workers.delete(starting);
       },
     };
-    this.#workers.add(worker);
-    return worker;
   }
 
   /**
-   * Stops every worker still running, then closes the connection pool. Calling it again
-   * returns the same promise: a pool can only be ended once.
+   * Stops every worker still running, including ones still starting, then closes the
+   * connection pool. Calling it again returns the same promise: a pool can only be ended
+   * once. After it, `startWorker` rejects with `instance_closed`.
    */
   close(): Promise<void> {
     this.#closing ??= this.#shutDown();
@@ -268,8 +293,29 @@ export class Sendhook {
   }
 
   async #shutDown(): Promise<void> {
-    await Promise.all([...this.#workers].map((worker) => worker.stop()));
+    await Promise.all(
+      [...this.#workers].map(async (starting) => {
+        let worker: EngineWorker;
+        try {
+          worker = await starting;
+        } catch {
+          // The worker never started, so there is nothing to stop. Its error already
+          // went to the `startWorker` caller.
+          return;
+        }
+        await worker.stop();
+      }),
+    );
     await this.#pool.end();
+  }
+
+  #assertOpen(): void {
+    if (this.#closing !== undefined) {
+      throw new SendhookError(
+        "instance_closed",
+        "This Sendhook instance is closed. Create a new one.",
+      );
+    }
   }
 
   /**

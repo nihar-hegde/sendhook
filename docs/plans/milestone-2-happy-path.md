@@ -840,7 +840,7 @@ Opus wrote the public types and their check, the options parser, the error forma
 **Worth knowing**
 
 - The config error reports every schema problem at once, but the key ring and the `NODE_ENV` rule are checked only once the schema passes, unlike the env var, where they are checked together.
-- A call on a closed instance fails with node-postgres's own error, not a `SendhookError`.
+- A call on a closed instance fails with node-postgres's own error, not a `SendhookError`. The one exception, since the fix below, is `startWorker`, which rejects with `instance_closed`.
 
 **Carry into later steps**
 
@@ -851,3 +851,20 @@ Opus wrote the public types and their check, the options parser, the error forma
 **Docs:** spec §5 (the library: options, async `startWorker`, what arrives later) and §12 (the engine formats errors).
 
 **Checks:** `pnpm check` passes (265 unit tests). `pnpm knip` is clean. `pnpm db:check` passes. `pnpm test:integration` passes (170). The library tests passed three runs in a row.
+
+**Fix after the review (2026-12-12).** The review found that `close()` could end the pool under a running worker, three ways: `startWorker()` called after `close()`; `close()` called while `startWorker()` was still starting (the worker joined the list only once started); and `close()` called while a worker's own `stop()` was still waiting for a send (it left the list before its stop finished). The first two left a worker polling an ended pool forever, its timer keeping the process alive; the third lost the record of the send in flight. Opus wrote the brief and reviewed the diff; a Sonnet subagent wrote the tests first, then the fix.
+
+- `#workers` holds each worker's *start*, added before the first `await`, so `close()` sees a worker that is still starting, waits for it and stops it. A worker leaves the list only once its `stop()` has finished.
+- `startWorker()` checks before the start and again after it, and rejects with `instance_closed` if `close()` has begun. The code is new in the registry, a 500 like `config_invalid`, so the OpenAPI document doesn't change.
+- `close()` skips a start that failed: its error has already gone to `startWorker()`'s caller.
+- Four tests, in `library.int.test.ts`. Three failed before the fix; "closes cleanly when a worker fails to start" passed before it and guards the skip.
+
+| Injected bug | Caught by |
+| --- | --- |
+| No check before the start | "refuses to start a worker once it is closed" (no `Worker started.` line) |
+| No check after the start | "stops a worker that was still starting when it closed" |
+| A start joins the list only once started | "stops a worker that was still starting when it closed" |
+| A worker leaves the list before its stop finishes | "closes the pool only after a stopping worker has recorded its send" |
+| `close()` doesn't skip a failed start | "closes cleanly when a worker fails to start" |
+
+**Checks after the fix:** `pnpm check` passes (265 unit tests). `pnpm knip` is clean. `pnpm test:integration` passes (174). The library tests passed three runs in a row. Spec §5 says what `close()` and `startWorker()` now do.
