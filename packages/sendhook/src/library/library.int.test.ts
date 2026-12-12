@@ -374,6 +374,83 @@ describe("the library", () => {
 
     expect(lines.map(({ message }) => message)).toContain("Worker stopped.");
   });
+
+  it("refuses to start a worker once it is closed", async () => {
+    const lines: LogLine[] = [];
+    const sendhook = createSendhook({
+      project: "closed-first",
+      logger: recordingLogger(lines),
+    });
+    await sendhook.close();
+
+    const code = await failureCode(sendhook.startWorker());
+
+    expect(code).toBe("instance_closed");
+    expect(lines.map(({ message }) => message)).not.toContain(
+      "Worker started.",
+    );
+  });
+
+  it("stops a worker that was still starting when it closed", async () => {
+    const lines: LogLine[] = [];
+    const sendhook = createSendhook({
+      project: "closed-while-starting",
+      logger: recordingLogger(lines),
+    });
+    const refused = failureCode(sendhook.startWorker());
+
+    await sendhook.close();
+
+    expect(await refused).toBe("instance_closed");
+    expect(lines.map(({ message }) => message)).toContain("Worker stopped.");
+  });
+
+  it("closes the pool only after a stopping worker has recorded its send", async () => {
+    const receiver = await createReceiver();
+    receiver.respondWith("hang");
+    const sendhook = createSendhook({ project: "stop-then-close" });
+    await sendhook.migrate();
+    await sendhook.tenants.upsert({ id: "cus_1" });
+    await sendhook.endpoints.create("cus_1", { url: receiver.url });
+    const { messageId } = await sendhook.send({
+      tenantId: "cus_1",
+      eventType: "invoice.paid",
+      payload: {},
+    });
+    const worker = await sendhook.startWorker();
+    await waitFor(() => {
+      expect(receiver.requests).toHaveLength(1);
+    });
+
+    const stopping = worker.stop();
+    const closing = sendhook.close();
+    // Dropping the hung connection ends the send, which the worker must still record.
+    await receiver.close();
+    await Promise.all([stopping, closing]);
+
+    const { rows } = await pool.query<{ attempts: number; recorded: number }>(
+      `select d.attempt_count as attempts, count(a.id)::int as recorded
+         from sendhook.deliveries d
+         left join sendhook.attempts a on a.delivery_id = d.id
+        where d.message_id = $1
+        group by d.id`,
+      [messageId],
+    );
+    expect(rows).toEqual([{ attempts: 1, recorded: 1 }]);
+  });
+
+  it("closes cleanly when a worker fails to start", async () => {
+    const sendhook = createSendhook({
+      project: "start-fails",
+      // Port 1 refuses at once, so the queue's LISTEN connection fails.
+      directDatabaseUrl: "postgres://sendhook:sendhook@127.0.0.1:1/sendhook",
+    });
+    const refused = rejectionOf(sendhook.startWorker());
+
+    await expect(sendhook.close()).resolves.toBeUndefined();
+
+    expect(await refused).toBeInstanceOf(Error);
+  });
 });
 
 function recordingLogger(lines: LogLine[]): Logger {

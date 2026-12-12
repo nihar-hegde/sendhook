@@ -162,6 +162,8 @@ await sendhook.close();                                         // stops its wor
 
 A worker delivers for every project in its database, because claiming is project-blind (§8). Two applications that share a database with different projects must share encryption keys too.
 
+**Closing.** `close()` stops every worker the instance started, including one still starting and one whose own `stop()` is still running, waits for their sends in flight, then ends the pool. After `close()` has been called, `startWorker()` rejects with `instance_closed`.
+
 Arriving later: the `queue` option (`{ redis: url }`, after 0.1.0), `idempotencyKey` on `send` (M3), `{ scheduler: false }` on `startWorker` (with the scheduler jobs, M3) and `portal` (M5).
 
 **`{ tx }`** takes any `SqlExecutor`:

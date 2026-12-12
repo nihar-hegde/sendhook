@@ -34,6 +34,7 @@ export const errorCodes = {
   service_unavailable: 503,
   internal_error: 500,
   config_invalid: 500,
+  instance_closed: 500,
   encryption_keys_invalid: 500,
   encryption_key_not_found: 500,
   decryption_failed: 500,
