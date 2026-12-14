@@ -31,7 +31,7 @@ catalog:
   pino: ^10.4.0
   # Test-only (ADR 0017), like kysely. Its Unlicense is a recorded exception.
   postgres: ^4.2.0
-  prettier: ^3.10.1
+  prettier: ^3.10.2
   standardwebhooks: ^1.4.2
   turbo: ^2.11.13
   typescript: ^7.0.2
