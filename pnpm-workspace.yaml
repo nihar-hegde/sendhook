@@ -33,7 +33,7 @@ catalog:
   postgres: ^4.2.0
   prettier: ^3.10.1
   standardwebhooks: ^1.4.2
-  turbo: ^2.11.13
+  turbo: ^2.11.14
   typescript: ^7.0.2
   # The 7.x line: undici 8 needs Node >= 22.19, and published packages support >= 22.12.
   undici: ^7.30.5
